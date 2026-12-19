@@ -224,46 +224,66 @@ def create_video(script, title, idx):
         raise RuntimeError("视频素材下载失败。")
    
 
-    # Build one vertical cinematic background from downloaded clips.
-    segment = max(4.0, duration / len(raw_files))
+        # Build one vertical cinematic background from downloaded clips.
+    n = len(raw_files)
+    segment = max(4.0, duration / n)
     filters = []
     inputs = []
+
     for p in raw_files:
         inputs += ["-i", str(p)]
-    for i in range(len(raw_files)):
+
+    for i in range(n):
         filters.append(
             f"[{i}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={WIDTH}:{HEIGHT},fps=30,setsar=1,trim=duration={segment},"
-            f"setpts=PTS-STARTPTS[v{i}]"
+            f"crop={WIDTH}:{HEIGHT},fps=30,setsar=1,"
+            f"trim=duration={segment:.4f},setpts=PTS-STARTPTS[v{i}]"
         )
-    concat = "".join(f"[v{i}]" for i in range(len(raw_files)))
-    filters.append(concat + f"concat=n={len(raw_files)}:v=1:a=0,trim=duration={duration},setpts=PTS-STARTPTS[bg]")
+
+    concat = "".join(f"[v{i}]" for i in range(n))
+    filters.append(concat + f"concat=n={n}:v=1:a=0,setpts=PTS-STARTPTS[bg]")
+
     # Burn readable subtitles in timed chunks.
     chunks = [script[i:i+16] for i in range(0, len(script), 16)]
-    # Overlay a sequence of transparent subtitle images.
+
+    # 字幕数量不能超过视频段数，避免流索引越界
+    if len(chunks) > n:
+        merged = []
+        per = -(-len(chunks) // n)
+        for i in range(0, len(chunks), per):
+            merged.append("".join(chunks[i:i+per]))
+        chunks = merged[:n]
+
     for i, chunk in enumerate(chunks):
         png = work / f"sub_{i}.png"
         make_subtitle_png(chunk, png)
         inputs += ["-loop", "1", "-i", str(png)]
-    current = "[bg]"
+
+    current = "bg"
     for i in range(len(chunks)):
-        nxt = f"[s{i}]"
+        nxt = f"s{i}" if i < len(chunks) - 1 else "final"
         start = duration * i / len(chunks)
         end = duration * (i + 1) / len(chunks)
-        filters.append(f"{current}[{len(raw_files)+1+i}:v]overlay=0:H-h-260:enable='between(t,{start:.3f},{end:.3f})'{nxt}")
+        filters.append(
+            f"[{current}][{n+i}:v]overlay=0:H-h-200:"
+            f"enable='between(t,{start:.3f},{end:.3f})'[{nxt}]"
+        )
         current = nxt
+
     output = OUT / f"douyin_{stamp}_{idx}.mp4"
     graph = ";".join(filters)
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-i", str(voice), "-filter_complex", graph,
-        "-map", current, "-map", f"{len(raw_files)+len(chunks)}:a",
+        "-map", f"[{current}]", "-map", f"{n+len(chunks)}:a",
         "-t", f"{duration:.2f}", "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", str(output)
     ]
+
     run(cmd)
+
     (OUT / f"{output.stem}.txt").write_text(
-        f"标题：{title}\n\n口播文案：\n{script}\n\n建议话题：#奇闻异事 #历史故事 #知识分享 #涨知识",
+        f"标题：{title}\n\n口播文案：\n{script}\n\n建议话题：#奇闻异事 #历史故事",
         encoding="utf-8"
     )
     return output
