@@ -1,89 +1,209 @@
-import asyncio
-import random
-import subprocess
-import os
-import textwrap
+import os, json, csv, random, subprocess, textwrap, urllib.parse, urllib.request
+from pathlib import Path
+from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 
-os.makedirs("output", exist_ok=True)
+ROOT = Path(".")
+OUT = ROOT / "output"
+OUT.mkdir(exist_ok=True)
 
-topics = [
-    {
-        "title": "生活中这几个小技巧",
-        "content": "生活中有很多实用的小技巧。第一，收纳物品时尽量分类摆放，寻找起来更加方便。第二，出门前列好清单，可以减少遗漏。第三，每天花几分钟整理房间，生活会更加轻松。你还知道哪些实用技巧？"
-    },
-    {
-        "title": "保持好心情的小方法",
-        "content": "想让每天过得更加开心，可以试试这几个方法。早上给自己一个微笑，认真吃好每一顿饭，有空出去走走，晚上放下手机早点休息。生活不需要每天都精彩，平平淡淡也很幸福。"
-    },
-    {
-        "title": "三个有趣的生活习惯",
-        "content": "分享三个值得养成的小习惯。第一，每天喝水时记得适量补充。第二，随手整理使用过的物品。第三，每天留一点时间给自己。看起来都是小事，坚持下来却能让生活变得更有条理。"
-    }
+PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
+OPENAI_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+VIDEOS_PER_RUN = max(1, min(int(os.getenv("VIDEOS_PER_RUN", "1")), 3))
+WIDTH, HEIGHT = 1080, 1920
+
+TOPICS = [
+    ("奇闻异事", "世界上有些地方，至今仍藏着令人难以解释的现象。今天要说的这个故事，最奇怪的不是它有多神秘，而是它留下的问题，至今没有简单答案。"),
+    ("历史故事", "历史的转折，有时就藏在一个不起眼的决定里。很多年后回头看，真正改变结局的，可能并不是战场上的胜负，而是当时一个少有人注意的细节。"),
+    ("未解之谜", "有些谜团之所以吸引人，并不是因为答案有多惊人，而是因为现有证据仍然不完整。今天我们从已经能够确认的线索开始，一起看看事情究竟有多特别。"),
+    ("科幻脑洞", "如果有一天，你发现熟悉的世界出现了一个微小变化，你会先怀疑自己，还是怀疑世界？这个脑洞故事，带你进入一个看似平常却逐渐失控的瞬间。"),
 ]
 
-topic = random.choice(topics)
-title = topic["title"]
-content = topic["content"]
+def run(cmd):
+    subprocess.run(cmd, check=True)
 
-async def make_voice():
-    communicate = edge_tts.Communicate(
-        content,
-        "zh-CN-XiaoxiaoNeural",
-        rate="+5%"
+def get_script(topic, seed):
+    # OpenAI is optional. Without a key, use a safe, original short-form script template.
+    if OPENAI_KEY:
+        try:
+            import urllib.request
+            payload = {
+                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                "messages": [
+                    {"role": "system", "content": "你是中文短视频编剧。写一个约25秒、适合抖音的原创故事口播稿。开头3秒有悬念，中间有具体信息，结尾提出一个引导评论的问题。不要编造真实历史或科学事实；不确定时明确标注为传闻或虚构。只输出口播稿，不要标题。"},
+                    {"role": "user", "content": f"主题：{topic}。创作一个原创、可信、节奏紧凑的短视频口播稿。"}
+                ],
+                "temperature": 0.85
+            }
+            req = urllib.request.Request(
+                "https://api.openai.com/v1/chat/completions",
+                data=json.dumps(payload).encode(),
+                headers={"Authorization": f"Bearer {OPENAI_KEY}", "Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=45) as r:
+                data = json.loads(r.read().decode())
+            return data["choices"][0]["message"]["content"].strip()
+        except Exception as e:
+            print("OpenAI generation failed; using fallback:", e)
+
+    category, base = random.choice(TOPICS)
+    variants = [
+        "先别急着下结论。把线索连起来，你会发现真正值得注意的是最后一个细节。",
+        "但故事还有另一面。我们能确认的是线索本身，至于背后的解释，目前仍需要更多证据。",
+        "你觉得这更像巧合，还是另有原因？欢迎在评论区说说你的判断。"
+    ]
+    return f"{base}{random.choice(variants)}"
+
+def pixabay_videos(query, count=8):
+    if not PIXABAY_KEY:
+        raise RuntimeError("缺少 PIXABAY_API_KEY。请在 GitHub 仓库 Settings → Secrets and variables → Actions 添加。")
+    params = urllib.parse.urlencode({
+        "key": PIXABAY_KEY, "q": query, "video_type": "film",
+        "safesearch": "true", "per_page": count, "order": "popular"
+    })
+    url = "https://pixabay.com/api/videos/?" + params
+    with urllib.request.urlopen(url, timeout=30) as r:
+        data = json.loads(r.read().decode())
+    hits = data.get("hits", [])
+    random.shuffle(hits)
+    return hits
+
+def download_video(hit, path):
+    vids = hit.get("videos", {})
+    candidates = [vids.get(k) for k in ("large", "medium", "small", "tiny")]
+    candidates = [x for x in candidates if x and x.get("url")]
+    if not candidates:
+        raise RuntimeError("Pixabay 返回的视频没有可用下载地址")
+    url = candidates[0]["url"]
+    urllib.request.urlretrieve(url, path)
+
+def find_font():
+    candidates = [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "C:/Windows/Fonts/msyh.ttc"
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return None
+
+def make_subtitle_png(text, path):
+    img = Image.new("RGBA", (WIDTH, 260), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    font_path = find_font()
+    font = ImageFont.truetype(font_path, 58) if font_path else ImageFont.load_default()
+    # Wrap Chinese text by character count.
+    lines = textwrap.wrap(text, width=16)[:3]
+    y = 10
+    for line in lines:
+        box = draw.textbbox((0, 0), line, font=font, stroke_width=2)
+        tw = box[2] - box[0]
+        x = max(25, (WIDTH - tw) // 2)
+        draw.text((x, y), line, font=font, fill="white",
+                  stroke_width=3, stroke_fill=(0, 0, 0, 230))
+        y += 72
+    img.save(path)
+
+async def make_voice(text, path):
+    voice = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
+    communicate = edge_tts.Communicate(text, voice, rate="+5%", volume="+0%")
+    await communicate.save(str(path))
+
+def ffprobe_duration(path):
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(path)
+    ]).decode().strip()
+    return float(out)
+
+def create_video(script, title, idx):
+    import asyncio
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    work = OUT / f"work_{idx}"
+    work.mkdir(exist_ok=True)
+    voice = work / "voice.mp3"
+    asyncio.run(make_voice(script, voice))
+    duration = ffprobe_duration(voice)
+
+    # Search several relevant stock-video terms; use broad visual terms as fallback.
+    queries = ["nature cinematic", "mystery landscape", "ancient ruins", "night sky"]
+    hits = []
+    for q in queries:
+        try:
+            hits = pixabay_videos(q, 12)
+            if hits: break
+        except Exception as e:
+            print("Pixabay search issue:", e)
+    if not hits:
+        raise RuntimeError("Pixabay 没有返回可用视频素材，请检查 API Key 或稍后重试。")
+
+    raw_files = []
+    for n, hit in enumerate(hits[:5]):
+        p = work / f"raw_{n}.mp4"
+        try:
+            download_video(hit, p)
+            raw_files.append(p)
+        except Exception as e:
+            print("Download failed:", e)
+    if not raw_files:
+        raise RuntimeError("视频素材下载失败。")
+
+    # Build one vertical cinematic background from downloaded clips.
+    segment = max(4.0, duration / len(raw_files))
+    filters = []
+    inputs = []
+    for p in raw_files:
+        inputs += ["-i", str(p)]
+    for i in range(len(raw_files)):
+        filters.append(
+            f"[{i}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+            f"crop={WIDTH}:{HEIGHT},fps=30,setsar=1,trim=duration={segment},"
+            f"setpts=PTS-STARTPTS[v{i}]"
+        )
+    concat = "".join(f"[v{i}]" for i in range(len(raw_files)))
+    filters.append(concat + f"concat=n={len(raw_files)}:v=1:a=0,trim=duration={duration},setpts=PTS-STARTPTS[bg]")
+    # Burn readable subtitles in timed chunks.
+    chunks = [script[i:i+16] for i in range(0, len(script), 16)]
+    # Overlay a sequence of transparent subtitle images.
+    for i, chunk in enumerate(chunks):
+        png = work / f"sub_{i}.png"
+        make_subtitle_png(chunk, png)
+        inputs += ["-loop", "1", "-i", str(png)]
+    current = "[bg]"
+    for i in range(len(chunks)):
+        nxt = f"[s{i}]"
+        start = duration * i / len(chunks)
+        end = duration * (i + 1) / len(chunks)
+        filters.append(f"{current}[{len(raw_files)+1+i}:v]overlay=0:H-h-260:enable='between(t,{start:.3f},{end:.3f})'{nxt}")
+        current = nxt
+    output = OUT / f"douyin_{stamp}_{idx}.mp4"
+    graph = ";".join(filters)
+    cmd = ["ffmpeg", "-y"] + inputs + [
+        "-i", str(voice), "-filter_complex", graph,
+        "-map", current, "-map", f"{len(raw_files)+len(chunks)}:a",
+        "-t", f"{duration:.2f}", "-c:v", "libx264", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", str(output)
+    ]
+    run(cmd)
+    (OUT / f"{output.stem}.txt").write_text(
+        f"标题：{title}\n\n口播文案：\n{script}\n\n建议话题：#奇闻异事 #历史故事 #知识分享 #涨知识",
+        encoding="utf-8"
     )
-    await communicate.save("output/voice.mp3")
+    return output
 
-asyncio.run(make_voice())
+def main():
+    random.seed()
+    for i in range(VIDEOS_PER_RUN):
+        category, _ = random.choice(TOPICS)
+        title = f"{category}｜你可能不知道的一个故事"
+        script = get_script(category, i)
+        print(f"Generating {i+1}/{VIDEOS_PER_RUN}: {title}")
+        result = create_video(script, title, i+1)
+        print("Created:", result)
 
-W, H = 1080, 1920
-img = Image.new("RGB", (W, H), (245, 235, 220))
-draw = ImageDraw.Draw(img)
-
-font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
-
-title_font = ImageFont.truetype(font_path, 82)
-body_font = ImageFont.truetype(font_path, 49)
-
-draw.rounded_rectangle(
-    (65, 250, 1015, 1660),
-    radius=45,
-    fill=(255, 250, 240)
-)
-
-draw.text((110, 390), title, font=title_font, fill=(90, 65, 45))
-
-lines = textwrap.wrap(content, width=14)
-
-y = 650
-for line in lines:
-    draw.text((110, y), line, font=body_font, fill=(65, 65, 65))
-    y += 100
-
-draw.text(
-    (110, 1500),
-    "关注我，每天分享生活小知识",
-    font=body_font,
-    fill=(150, 100, 60)
-)
-
-img.save("output/cover.png")
-
-subprocess.run([
-    "ffmpeg", "-y",
-    "-loop", "1",
-    "-i", "output/cover.png",
-    "-i", "output/voice.mp3",
-    "-c:v", "libx264",
-    "-tune", "stillimage",
-    "-c:a", "aac",
-    "-b:a", "128k",
-    "-pix_fmt", "yuv420p",
-    "-vf", "scale=1080:1920",
-    "-shortest",
-    "-movflags", "+faststart",
-    "output/douyin_video.mp4"
-], check=True)
-
-print("视频生成成功！")
+if __name__ == "__main__":
+    main()
