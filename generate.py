@@ -4,6 +4,8 @@ from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 
+API_KEY = os.environ.get("PIXABAY_API_KEY", "")
+
 ROOT = Path(".")
 OUT = ROOT / "output"
 OUT.mkdir(exist_ok=True)
