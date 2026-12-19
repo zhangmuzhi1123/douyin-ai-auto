@@ -70,18 +70,21 @@ def pixabay_videos(query, count=8):
     return hits
 
 def download_video(hit, path):
-    vids = hit.get("videos", {})
-    candidates = [vids.get(k) for k in ("large", "medium", "small", "tiny")]
-    candidates = [x for x in candidates if x and x.get("url")]
+    files = hit.get("files", [])
+    candidates = [f for f in files if f.get("quality") in ("medium", "small", "tiny")]
     if not candidates:
-        raise RuntimeError("Pixabay 返回的视频没有可用下载地址")
+        candidates = files
+    if not candidates:
+        raise RuntimeError("Pixabay 返回的视频没有可用下载链接")
     url = candidates[0]["url"]
-        req = urllib.request.Request(url, headers={
+    req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     })
     with urllib.request.urlopen(req, timeout=30) as resp:
         with open(path, "wb") as f:
             f.write(resp.read())
+    return path
+
 
 
 def pixabay_images(query, per_page=12):
