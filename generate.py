@@ -76,7 +76,50 @@ def download_video(hit, path):
     if not candidates:
         raise RuntimeError("Pixabay 返回的视频没有可用下载地址")
     url = candidates[0]["url"]
-    urllib.request.urlretrieve(url, path)
+        req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    })
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        with open(path, "wb") as f:
+            f.write(resp.read())
+
+
+def pixabay_images(query, per_page=12):
+    """搜索 Pixabay 图片接口"""
+    url = (f"https://pixabay.com/api/?key={API_KEY}"
+           f"&q={urllib.parse.quote(query)}"
+           f"&image_type=photo&per_page={per_page}"
+           f"&orientation=vertical")
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    })
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode())
+    return data.get("hits", [])
+
+
+def download_image(url, path):
+    """下载图片"""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        with open(path, "wb") as f:
+            f.write(resp.read())
+    return path
+
+
+def image_to_clip(img_path, out_path, duration=5):
+    """图片转视频片段，Ken Burns 缩放效果"""
+    subprocess.run([
+        "ffmpeg", "-y", "-loop", "1", "-i", str(img_path),
+        "-vf", ("scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,"
+                "zoompan=z='min(zoom+0.0015,1.2)'"
+                ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f":d={int(duration*25)}:s=1080x1920"),
+        "-t", str(duration), "-r", "25", "-pix_fmt", "yuv420p",
+        str(out_path)
+    ], check=True, capture_output=True)
+    return out_path
 
 def find_font():
     candidates = [
@@ -128,28 +171,51 @@ def create_video(script, title, idx):
     asyncio.run(make_voice(script, voice))
     duration = ffprobe_duration(voice)
 
-    # Search several relevant stock-video terms; use broad visual terms as fallback.
-    queries = ["nature cinematic", "mystery landscape", "ancient ruins", "night sky"]
+     # Search several relevant stock-video terms; use broad visual terms
+    queries = ["nature cinematic", "mystery landscape", "ancient ruins"]
     hits = []
+    use_video = True
+
     for q in queries:
         try:
             hits = pixabay_videos(q, 12)
-            if hits: break
+            if hits:
+                break
         except Exception as e:
-            print("Pixabay search issue:", e)
+            print("Pixabay video search issue:", e)
+
+    # 视频接口失败，降级到图片接口
     if not hits:
-        raise RuntimeError("Pixabay 没有返回可用视频素材，请检查 API Key 或稍后重试。")
+        print("视频接口不可用，切换到图片接口...")
+        use_video = False
+        for q in queries:
+            try:
+                hits = pixabay_images(q, 12)
+                if hits:
+                    break
+            except Exception as e:
+                print("Pixabay image search issue:", e)
+
+    if not hits:
+        raise RuntimeError("Pixabay 视频和图片接口均无可用素材，请检查 API Key 或稍后重试。")
 
     raw_files = []
     for n, hit in enumerate(hits[:5]):
         p = work / f"raw_{n}.mp4"
         try:
-            download_video(hit, p)
+            if use_video:
+                download_video(hit, p)
+            else:
+                img_path = work / f"img_{n}.jpg"
+                download_image(hit["webformatURL"], img_path)
+                image_to_clip(img_path, p, duration=5)
             raw_files.append(p)
         except Exception as e:
             print("Download failed:", e)
+
     if not raw_files:
         raise RuntimeError("视频素材下载失败。")
+   
 
     # Build one vertical cinematic background from downloaded clips.
     segment = max(4.0, duration / len(raw_files))
