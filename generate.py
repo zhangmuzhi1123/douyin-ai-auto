@@ -29,82 +29,78 @@ def run(cmd):
 
 def get_script(topic, seed):
     random.seed(seed)
-    api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY", "")
+    api_key = os.getenv("GEMINI_API_KEY", "")
     if not api_key:
-        print("No API key, using fallback")
+        print("No GEMINI_API_KEY, using fallback")
         category, variants = random.choice(TOPICS)
         return random.choice(variants), ["nature cinematic", "mystery landscape"]
-    
-    base_url = os.getenv("AI_BASE_URL", "https://api.deepseek.com")
-    model = os.getenv("AI_MODEL", "deepseek-chat")
-    
+
     system_prompt = (
         "你是抖音爆款短视频口播文案作者。写一段150-250字的中文口播稿。\n"
         "要求：\n"
-        "1）第一句必须是强钩子，用悬念、反常识或提问开场，比如'这个秘密被埋了两千年'\n"
+        "1）第一句必须是强钩子，用悬念、反常识或提问开场\n"
         "2）中间讲一个完整的故事或知识点，有转折\n"
         "3）结尾留悬念或引导互动\n"
-        "4）语言口语化，短句为主，适合朗读，不要用书面语\n"
-        "5）同时给出4个英文Pixabay搜索关键词，描述具体可视化的画面场景\n"
+        "4）语言口语化，短句为主，适合朗读\n"
+        "5）同时给出4个英文Pixabay搜索关键词，描述具体可视化的画面\n"
         "严格只返回JSON，不要markdown代码块，格式：\n"
         '{"script":"文案内容","keywords":["keyword1","keyword2","keyword3","keyword4"]}'
     )
-    
+
     try:
         import urllib.request
+        model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{model}:generateContent?key={api_key}")
         payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"主题：{topic}"}
-            ],
-            "temperature": 1.0,
-            "max_tokens": 800
+            "contents": [{
+                "role": "user",
+                "parts": [{"text": f"{system_prompt}\n\n主题：{topic}"}]
+            }],
+            "generationConfig": {
+                "temperature": 1.0,
+                "maxOutputTokens": 1024
+            }
         }
         req = urllib.request.Request(
-            base_url.rstrip("/") + "/chat/completions",
+            url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json"
-            },
+            headers={"Content-Type": "application/json"},
             method="POST"
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        
-        content = data["choices"][0]["message"]["content"].strip()
-        print(f"AI raw response: {content[:200]}")
-        
-        # 清理 markdown 代码块
+
+        content = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        print(f"AI raw: {content[:200]}")
+
         if content.startswith("```"):
             content = content.split("```")[1]
             if content.startswith("json"):
                 content = content[4:]
             content = content.strip()
-        
-        # 提取 JSON（防止前后有多余文字）
+
         start = content.find("{")
         end = content.rfind("}") + 1
         if start >= 0 and end > start:
             content = content[start:end]
-        
+
         result = json.loads(content)
         script = result.get("script", "").strip()
         keywords = result.get("keywords", [])
-        
+
         if not script or len(script) < 50:
             raise ValueError(f"Script too short: {len(script)}")
         if not keywords or not isinstance(keywords, list):
             keywords = ["nature cinematic", "mystery landscape"]
-        
+
         print(f"AI script length: {len(script)}")
         print(f"AI keywords: {keywords}")
         return script, keywords
-        
+
     except Exception as e:
         import sys
-        print(f"AI failed: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"Gemini failed: {type(e).__name__}: {e}", file=sys.stderr)
         category, variants = random.choice(TOPICS)
         return random.choice(variants), ["nature cinematic", "mystery landscape"]
 
