@@ -10,7 +10,9 @@ ROOT = Path(".")
 OUT = ROOT / "output"
 OUT.mkdir(exist_ok=True)
 
-PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
+PIXABAY_KEY = API_KEY
+
+
 OPENAI_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 VIDEOS_PER_RUN = max(1, min(int(os.getenv("VIDEOS_PER_RUN", "1")), 3))
 WIDTH, HEIGHT = 1080, 1920
