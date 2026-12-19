@@ -225,7 +225,7 @@ def create_video(script, title, idx, keywords=None):
     voice = work / "voice.mp3"
     asyncio.run(make_voice(script, voice))
     duration = ffprobe_duration(voice)
-        if duration < 20:
+    if duration < 20:
         print(f"Warning: audio {duration}s too short, forcing 25s")
         duration = 25.0
 
