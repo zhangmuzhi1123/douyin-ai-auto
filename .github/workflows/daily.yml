@@ -44,7 +44,7 @@ jobs:
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: "gemini-2.0-flash"
+          GEMINI_MODEL: "gemini-flash-latest"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           VIDEOS_PER_RUN: "1"
           TTS_VOICE: "zh-CN-YunxiNeural"
