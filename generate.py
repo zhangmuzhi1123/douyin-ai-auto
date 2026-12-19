@@ -189,7 +189,8 @@ def create_video(script, title, idx, keywords=None):
     duration = ffprobe_duration(voice)
 
      # Search several relevant stock-video terms; use broad visual terms
-    queries = ["nature cinematic", "mystery landscape", "ancient ruins"]
+        queries = keywords if keywords else ["nature cinematic", "mystery landscape", "ancient ruins"]
+
     hits = []
     use_video = True
 
@@ -302,11 +303,13 @@ def main():
     random.seed()
     for i in range(VIDEOS_PER_RUN):
         category, _ = random.choice(TOPICS)
-        title = f"{category}｜你可能不知道的一个故事"
-        script = get_script(category, i)
+        title = f"{category} | 你可能不知道的一个故事"
+        script, keywords = get_script(category, i)
         print(f"Generating {i+1}/{VIDEOS_PER_RUN}: {title}")
-        result = create_video(script, title, i+1)
+        print(f"Keywords: {keywords}")
+        result = create_video(script, title, i+1, keywords)
         print("Created:", result)
+
 
 if __name__ == "__main__":
     main()
