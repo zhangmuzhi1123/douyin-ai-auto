@@ -1,12 +1,4 @@
 name: Douyin AI Daily Video
-- name: 测试 Pixabay 连通性
-  env:
-    PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-  run: |
-    echo "Key 长度: ${#PIXABAY_API_KEY}"
-    curl -s -w "\nHTTP状态码: %{http_code}\n" \
-      "https://pixabay.com/api/videos/?key=${PIXABAY_API_KEY}&q=nature&per_page=3"
-
 
 on:
   workflow_dispatch:
@@ -39,6 +31,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: 测试 Pixabay 连通性
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          echo "Key 长度: ${#PIXABAY_API_KEY}"
+          curl -s -w "\nHTTP状态码: %{http_code}\n" \
+            "https://pixabay.com/api/videos/?key=${PIXABAY_API_KEY}&q=nature&per_page=3"
 
       - name: Generate videos
         env:
