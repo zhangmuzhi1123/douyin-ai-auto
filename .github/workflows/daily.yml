@@ -33,7 +33,7 @@ jobs:
 
       - name: Generate video
         run: |
-          python "生成.py"
+          python generate.py
 
       - name: Save video
         uses: actions/upload-artifact@v4
