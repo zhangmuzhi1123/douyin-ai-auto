@@ -29,43 +29,85 @@ def run(cmd):
 
 def get_script(topic, seed):
     random.seed(seed)
-    if not OPENAI_KEY:
+    api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY", "")
+    if not api_key:
+        print("No API key, using fallback")
         category, variants = random.choice(TOPICS)
         return random.choice(variants), ["nature cinematic", "mystery landscape"]
+    
+    base_url = os.getenv("AI_BASE_URL", "https://api.deepseek.com")
+    model = os.getenv("AI_MODEL", "deepseek-chat")
+    
+    system_prompt = (
+        "你是抖音爆款短视频口播文案作者。写一段150-250字的中文口播稿。\n"
+        "要求：\n"
+        "1）第一句必须是强钩子，用悬念、反常识或提问开场，比如'这个秘密被埋了两千年'\n"
+        "2）中间讲一个完整的故事或知识点，有转折\n"
+        "3）结尾留悬念或引导互动\n"
+        "4）语言口语化，短句为主，适合朗读，不要用书面语\n"
+        "5）同时给出4个英文Pixabay搜索关键词，描述具体可视化的画面场景\n"
+        "严格只返回JSON，不要markdown代码块，格式：\n"
+        '{"script":"文案内容","keywords":["keyword1","keyword2","keyword3","keyword4"]}'
+    )
+    
     try:
         import urllib.request
         payload = {
-            "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            "model": model,
             "messages": [
-                {"role": "system", "content": "你是中文短视频口播文案作者。要求：1）开头3秒必须有钩子，用悬念或反常识开场；2）语言口语化，适合朗读；3）长度150-250字。同时根据文案内容给出3-5个英文Pixabay搜索关键词，关键词要描述具体画面场景（如 ancient chinese temple, emperor throne room, warrior armor, old scroll）。严格按JSON格式返回，不要加其他文字：{\"script\": \"文案内容\", \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\"]}"},
-                {"role": "user", "content": f"主题：{topic}，写一个吸引人的故事"}
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"主题：{topic}"}
             ],
-            "temperature": 0.85
+            "temperature": 1.0,
+            "max_tokens": 800
         }
         req = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions",
-            data=json.dumps(payload).encode(),
+            base_url.rstrip("/") + "/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
             headers={
-                "Authorization": f"Bearer {OPENAI_KEY}",
+                "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
-            }
+            },
+            method="POST"
         )
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            data = json.loads(resp.read().decode())
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        
         content = data["choices"][0]["message"]["content"].strip()
-        # 去掉可能的 markdown 代码块标记
+        print(f"AI raw response: {content[:200]}")
+        
+        # 清理 markdown 代码块
         if content.startswith("```"):
             content = content.split("```")[1]
             if content.startswith("json"):
                 content = content[4:]
+            content = content.strip()
+        
+        # 提取 JSON（防止前后有多余文字）
+        start = content.find("{")
+        end = content.rfind("}") + 1
+        if start >= 0 and end > start:
+            content = content[start:end]
+        
         result = json.loads(content)
-        script = result.get("script", content)
-        keywords = result.get("keywords", ["nature cinematic"])
+        script = result.get("script", "").strip()
+        keywords = result.get("keywords", [])
+        
+        if not script or len(script) < 50:
+            raise ValueError(f"Script too short: {len(script)}")
+        if not keywords or not isinstance(keywords, list):
+            keywords = ["nature cinematic", "mystery landscape"]
+        
+        print(f"AI script length: {len(script)}")
+        print(f"AI keywords: {keywords}")
         return script, keywords
+        
     except Exception as e:
-        print("OpenAI failed, using fallback:", e)
+        import sys
+        print(f"AI failed: {type(e).__name__}: {e}", file=sys.stderr)
         category, variants = random.choice(TOPICS)
         return random.choice(variants), ["nature cinematic", "mystery landscape"]
+
 
 
 def pixabay_videos(query, count=8):
