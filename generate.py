@@ -49,7 +49,8 @@ def get_script(topic, seed):
 
     try:
         import urllib.request
-        model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+
         url = ("https://generativelanguage.googleapis.com/v1beta/models/"
                f"{model}:generateContent?key={api_key}")
         payload = {
