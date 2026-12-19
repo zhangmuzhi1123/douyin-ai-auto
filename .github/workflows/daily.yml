@@ -5,15 +5,39 @@ on:
   schedule:
     - cron: '0 1 * * *'
 
+permissions:
+  contents: read
+
 jobs:
   daily:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Test automation
+      - name: Install system tools
         run: |
-          echo "Douyin AI automation started"
-          echo "Daily task is running successfully"
-          date
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Generate video
+        run: |
+          python "生成.py"
+
+      - name: Save video
+        uses: actions/upload-artifact@v4
+        with:
+          name: douyin-video
+          path: output/
+          retention-days: 7
