@@ -28,36 +28,45 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 def get_script(topic, seed):
-    # OpenAI is optional. Without a key, use a safe, original short-form script template.
-    if OPENAI_KEY:
-        try:
-            import urllib.request
-            payload = {
-                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                "messages": [
-                    {"role": "system", "content": "你是中文短视频编剧。写一个约25秒、适合抖音的原创故事口播稿。开头3秒有悬念，中间有具体信息，结尾提出一个引导评论的问题。不要编造真实历史或科学事实；不确定时明确标注为传闻或虚构。只输出口播稿，不要标题。"},
-                    {"role": "user", "content": f"主题：{topic}。创作一个原创、可信、节奏紧凑的短视频口播稿。"}
-                ],
-                "temperature": 0.85
+    random.seed(seed)
+    if not OPENAI_KEY:
+        category, variants = random.choice(TOPICS)
+        return random.choice(variants), ["nature cinematic", "mystery landscape"]
+    try:
+        import urllib.request
+        payload = {
+            "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            "messages": [
+                {"role": "system", "content": "你是中文短视频口播文案作者。要求：1）开头3秒必须有钩子，用悬念或反常识开场；2）语言口语化，适合朗读；3）长度150-250字。同时根据文案内容给出3-5个英文Pixabay搜索关键词，关键词要描述具体画面场景（如 ancient chinese temple, emperor throne room, warrior armor, old scroll）。严格按JSON格式返回，不要加其他文字：{\"script\": \"文案内容\", \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\"]}"},
+                {"role": "user", "content": f"主题：{topic}，写一个吸引人的故事"}
+            ],
+            "temperature": 0.85
+        }
+        req = urllib.request.Request(
+            "https://api.openai.com/v1/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": f"Bearer {OPENAI_KEY}",
+                "Content-Type": "application/json"
             }
-            req = urllib.request.Request(
-                "https://api.openai.com/v1/chat/completions",
-                data=json.dumps(payload).encode(),
-                headers={"Authorization": f"Bearer {OPENAI_KEY}", "Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=45) as r:
-                data = json.loads(r.read().decode())
-            return data["choices"][0]["message"]["content"].strip()
-        except Exception as e:
-            print("OpenAI generation failed; using fallback:", e)
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode())
+        content = data["choices"][0]["message"]["content"].strip()
+        # 去掉可能的 markdown 代码块标记
+        if content.startswith("```"):
+            content = content.split("```")[1]
+            if content.startswith("json"):
+                content = content[4:]
+        result = json.loads(content)
+        script = result.get("script", content)
+        keywords = result.get("keywords", ["nature cinematic"])
+        return script, keywords
+    except Exception as e:
+        print("OpenAI failed, using fallback:", e)
+        category, variants = random.choice(TOPICS)
+        return random.choice(variants), ["nature cinematic", "mystery landscape"]
 
-    category, base = random.choice(TOPICS)
-    variants = [
-        "先别急着下结论。把线索连起来，你会发现真正值得注意的是最后一个细节。",
-        "但故事还有另一面。我们能确认的是线索本身，至于背后的解释，目前仍需要更多证据。",
-        "你觉得这更像巧合，还是另有原因？欢迎在评论区说说你的判断。"
-    ]
-    return f"{base}{random.choice(variants)}"
 
 def pixabay_videos(query, count=8):
     if not PIXABAY_KEY:
