@@ -189,7 +189,7 @@ def create_video(script, title, idx, keywords=None):
     duration = ffprobe_duration(voice)
 
      # Search several relevant stock-video terms; use broad visual terms
-        queries = keywords if keywords else ["nature cinematic", "mystery landscape", "ancient ruins"]
+    queries = keywords if keywords else ["nature cinematic", "mystery landscape", "ancient ruins"]
 
     hits = []
     use_video = True
