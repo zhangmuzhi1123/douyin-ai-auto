@@ -178,7 +178,8 @@ def ffprobe_duration(path):
     ]).decode().strip()
     return float(out)
 
-def create_video(script, title, idx):
+def create_video(script, title, idx, keywords=None):
+
     import asyncio
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     work = OUT / f"work_{idx}"
