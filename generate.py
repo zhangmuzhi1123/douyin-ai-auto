@@ -206,17 +206,73 @@ def get_script(topic, seed):
 
 
 # ===== 素材获取 =====
-def pixabay_videos(q):
-    url = ("https://pixabay.com/api/videos/?" +
-           urllib.parse.urlencode({"key": PIXABAY_KEY, "q": q, "per_page": 5, "safesearch": "true"}))
+def pixabay_images(q):
+    """使用 Pixabay 图片 API 搜索竖屏图片"""
+    url = "https://pixabay.com/api/"
+    params = {
+        "key": PIXABAY_API_KEY,
+        "q": q,
+        "image_type": "photo",
+        "orientation": "vertical",
+        "per_page": 5,
+        "safesearch": "true"
+    }
+def image_to_video(image_url, output_path, duration=5):
+    """把图片转成带缩放效果的视频（Ken Burns 效果）"""
+    img_path = output_path.replace(".mp4", ".jpg")
+    
     try:
-        with urllib.request.urlopen(url, timeout=30) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        hits = data.get("hits", [])
-        return hits
+        # 下载图片
+        urllib.request.urlretrieve(image_url, img_path)
+        
+        # 用 ffmpeg 生成 Ken Burns 效果
+        # 从中心缓慢放大，持续 duration 秒
+        fps = 30
+        frames = duration * fps
+        
+        cmd = [
+            "ffmpeg", "-y",
+            "-loop", "1",
+            "-i", img_path,
+            "-vf", (
+                f"scale=1080:1920:force_original_aspect_ratio=increase,"
+                f"crop=1080:1920,"
+                f"zoompan=z='min(zoom+0.0008,1.3)':"
+                f"d={frames}:"
+                f"x='iw/2-(iw/zoom/2)':"
+                f"y='ih/2-(ih/zoom/2)':"
+                f"s=1080x1920"
+            ),
+            "-t", str(duration),
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-preset", "fast",
+            output_path
+        ]
+        
+        subprocess.run(cmd, check=True, capture_output=True)
+        return output_path
+        
     except Exception as e:
-        print(f"pixabay search issue: {e}")
+        print(f"image_to_video error: {e}")
+        return None
+
+    try:
+        query_string = urllib.parse.urlencode(params)
+        full_url = f"{url}?{query_string}"
+        
+        req = urllib.request.Request(full_url)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        
+        hits = data.get("hits", [])
+        print(f"  pixabay image '{q}' -> {len(hits)} hits")
+        return hits
+        
+    except Exception as e:
+        print(f"pixabay image search issue: {e}")
         return []
+
 
 
 def download_video(url, path):
