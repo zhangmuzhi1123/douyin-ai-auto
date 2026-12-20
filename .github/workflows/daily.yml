@@ -33,6 +33,13 @@ jobs:
           pip install -r requirements.txt
 
       - name: 测试 Pixabay 连通性
+      - name: Test Pixabay Image API
+        run: |
+          echo "Testing image API..."
+          curl -s "https://pixabay.com/api/?key=${PIXABAY_API_KEY}&q=forest&image_type=photo&per_page=1" | head -c 500
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: |
