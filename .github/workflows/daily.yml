@@ -32,32 +32,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 测试 Pixabay 连通性
       - name: Test Pixabay Image API
-        run: |
-          echo "Testing image API..."
-          curl -s "https://pixabay.com/api/?key=${PIXABAY_API_KEY}&q=forest&image_type=photo&per_page=1" | head -c 500
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          if [ -z "$PIXABAY_API_KEY" ]; then
+            echo "Pixabay API Key is missing"
+            exit 1
+          fi
 
-        env:
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-        run: |
-          echo "Key 长度: ${#PIXABAY_API_KEY}"
-          curl -s -w "\nHTTP状态码: %{http_code}\n" \
+          echo "Testing Pixabay Image API..."
+
+          curl -fsS -o /dev/null \
+            "https://pixabay.com/api/?key=${PIXABAY_API_KEY}&q=forest&image_type=photo&per_page=1"
+
+          echo "Pixabay Image API OK"
+
+          curl -fsS -o /dev/null \
             "https://pixabay.com/api/videos/?key=${PIXABAY_API_KEY}&q=nature&per_page=3"
+
+          echo "Pixabay Video API OK"
 
       - name: Generate videos
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
           DOUBAO_MODEL: "doubao-seed-2.2-turbo-261215"
-
           VIDEOS_PER_RUN: "1"
           TTS_VOICE: "zh-CN-YunxiNeural"
-
-
-        run: python generate.py
+        run: |
+          python generate.py
 
       - name: Upload videos
         uses: actions/upload-artifact@v4
