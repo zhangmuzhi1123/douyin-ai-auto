@@ -12,18 +12,19 @@ MUSIC_URL = os.getenv('MUSIC_URL', '').strip()
 
 # Ten tightly themed scenes. Pixabay tags are only a metadata filter, not visual AI recognition.
 SCENES = [
- {'q':'bioluminescent jellyfish dark underwater', 'terms':['jellyfish','bioluminescent'], 'line':'在阳光无法抵达的深海，发光生物点亮了无边的黑暗。'},
- {'q':'transparent jellyfish deep ocean underwater', 'terms':['jellyfish','underwater'], 'line':'透明的水母随着海流缓缓漂浮，身体仿佛由光与水组成。'},
- {'q':'deep sea anglerfish underwater', 'terms':['anglerfish','deep sea fish'], 'line':'鮟鱇鱼头顶的发光诱饵，是它在黑暗中等待猎物的信号。'},
- {'q':'bioluminescent deep sea fish', 'terms':['bioluminescent','deep sea fish'], 'line':'一些深海鱼能够自行发光，用微弱光芒寻找同伴或吸引猎物。'},
- {'q':'deep sea hydrothermal vent underwater', 'terms':['hydrothermal','vent'], 'line':'海底热液喷口不断释放矿物质，周围形成了独特的生命世界。'},
- {'q':'ROV deep ocean exploration submarine', 'terms':['rov','submarine','deep sea'], 'line':'深潜器将摄像机带入人类难以抵达的海底，记录未知的景象。'},
- {'q':'deep sea octopus underwater', 'terms':['octopus','underwater'], 'line':'深海章鱼善于隐藏身形，在岩石与阴影之间悄然移动。'},
- {'q':'deep sea sea cucumber underwater', 'terms':['sea cucumber','deep sea'], 'line':'海底也有缓慢移动的生物，它们参与着深海生态的循环。'},
- {'q':'deep sea shrimp underwater dark', 'terms':['deep sea','shrimp'], 'line':'在极端环境中，小型甲壳动物依然找到适合自己的生存方式。'},
- {'q':'deep ocean bioluminescence dark underwater', 'terms':['bioluminescent','underwater','deep sea'], 'line':'深海仍有许多谜团，每一次探索都让我们更接近海洋的秘密。'},
+ {'name':'发光水母','q':'bioluminescent jellyfish underwater','aliases':['jellyfish','medusa'],'zh':['水母'],'line':'发光水母在漆黑的海水中缓缓游动，像深海里漂浮的星光。'},
+ {'name':'透明水母','q':'transparent jellyfish underwater','aliases':['jellyfish','medusa'],'zh':['水母'],'line':'透明水母的身体几乎融入海水，只留下轻柔摇曳的轮廓。'},
+ {'name':'鮟鱇鱼','q':'anglerfish deep sea fish underwater','aliases':['anglerfish','angler fish'],'zh':['鮟鱇鱼','鮟鱇'],'line':'鮟鱇鱼头顶的发光诱饵，帮助它在黑暗中等待猎物。'},
+ {'name':'皇带鱼','q':'oarfish ribbonfish underwater','aliases':['oarfish','ribbonfish'],'zh':['皇带鱼','带鱼'],'line':'皇带鱼身形细长，像一条银色丝带，在深海中缓缓摆动。'},
+ {'name':'海底热液喷口','q':'deep sea hydrothermal vent black smoker','aliases':['hydrothermal vent','black smoker'],'zh':['热液喷口','海底热液'],'line':'海底热液喷口涌出富含矿物质的热流，孕育着独特的生态。'},
+ {'name':'深潜器','q':'deep sea ROV underwater submersible','aliases':['rov','submersible','submarine'],'zh':['深潜器','潜水器'],'line':'深潜器的灯光划破黑暗，把镜头带到人类难以抵达的海底。'},
+ {'name':'深海章鱼','q':'deep sea octopus underwater','aliases':['octopus'],'zh':['章鱼'],'line':'深海章鱼依靠灵活的腕足，在岩石和阴影之间悄然移动。'},
+ {'name':'深海海参','q':'deep sea sea cucumber underwater','aliases':['sea cucumber'],'zh':['海参'],'line':'深海海参缓慢爬行，清理海底沉积的有机碎屑。'},
+ {'name':'深海虾','q':'deep sea shrimp underwater','aliases':['deep sea shrimp','shrimp'],'zh':['深海虾','虾'],'line':'深海虾适应了低温与黑暗，在海底寻找微小的食物。'},
+ {'name':'深海鱼群','q':'deep sea fish school underwater dark','aliases':['deep sea fish','lanternfish'],'zh':['深海鱼','鱼群'],'line':'成群的深海鱼在幽暗水域中穿行，形成流动的银色光带。'},
 ]
-BAD = {'person','people','man','woman','human','portrait','face','glasses','beach','shore','coast','landscape','mountain','river','waterfall','lake','forest','sky','sunset','boat','ship','aquarium','aquariums','coral reef','reef','swimming pool','snorkeling','scuba diver'}
+BAD = {'person','people','man','woman','human','portrait','face','glasses','bed','bedroom','furniture','beach','shore','coast','landscape','mountain','river','waterfall','lake','forest','sky','sunset','boat','ship','aquarium','coral reef','reef','swimming pool','snorkeling','scuba diver','hotel','house','interior'}
+
 
 def run(cmd):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -36,9 +37,13 @@ def probe_duration(path):
     return max(0.5, float(s))
 
 def doubao_lines():
+    # Each narration line is locked to one named subject. If Doubao drifts to another
+    # animal/object (e.g. says ribbonfish in the jellyfish scene), use the safe line.
     fallback=[s['line'] for s in SCENES]
     if not DOUBAO_KEY: return fallback
-    prompt='请写10句中文深海纪录片旁白，每句约18至30个汉字，依次对应：发光水母、透明水母、鮟鱇鱼、发光深海鱼、海底热液喷口、深潜器、深海章鱼、海参、深海虾、深海未知。只返回JSON字符串数组。'
+    subjects='、'.join(s['name'] for s in SCENES)
+    prompt=(f'请按以下固定顺序写{len(SCENES)}句中文深海纪录片旁白，每句18至28个汉字。每句只能描述对应主体，不得更换动物或物体，不得加入其他场景。顺序：{subjects}。'
+            '必须返回JSON字符串数组，不要标题，不要编号。')
     try:
         r=requests.post('https://ark.cn-beijing.volces.com/api/v3/responses',headers={'Authorization':f'Bearer {DOUBAO_KEY}','Content-Type':'application/json'},json={'model':DOUBAO_MODEL,'input':prompt},timeout=45)
         r.raise_for_status(); data=r.json(); out=''
@@ -46,28 +51,57 @@ def doubao_lines():
             for c in item.get('content',[]):
                 if c.get('type') in ('output_text','text'): out += c.get('text','')
         m=re.search(r'\[[\s\S]*\]',out); arr=json.loads(m.group(0)) if m else []
-        if len(arr)>=10: return [str(x).strip() for x in arr[:10]]
+        if len(arr)>=len(SCENES):
+            clean=[]
+            for scene,line in zip(SCENES,arr):
+                line=str(line).strip()
+                # Require the named subject (or a direct Chinese synonym) in its own line.
+                if any(term in line for term in scene['zh']): clean.append(line)
+                else:
+                    print(f"Narration topic mismatch for {scene['name']}; using locked line")
+                    clean.append(scene['line'])
+            return clean
     except Exception as e: print('Doubao fallback:',e)
     return fallback
+
+def tags_match(hit, scene):
+    tags={x.strip().lower() for x in hit.get('tags','').split(',') if x.strip()}
+    if any(bad in tags for bad in BAD): return False
+    aliases={a.lower() for a in scene['aliases']}
+    # Require a specific subject tag; generic words such as underwater/ocean/deep sea are not enough.
+    return bool(tags & aliases)
+
 
 def pixabay_video(scene, used):
     if not PIXABAY_KEY: return None
     try:
-        r=requests.get('https://pixabay.com/api/videos/',params={'key':PIXABAY_KEY,'q':scene['q'],'per_page':50,'safesearch':'true','order':'popular'},timeout=30)
+        r=requests.get('https://pixabay.com/api/videos/',params={'key':PIXABAY_KEY,'q':scene['q'],'per_page':100,'safesearch':'true','order':'popular'},timeout=30)
         r.raise_for_status(); hits=r.json().get('hits',[]); random.shuffle(hits)
         for hit in hits:
-            if hit.get('id') in used: continue
-            tags={x.strip().lower() for x in hit.get('tags','').split(',')}
-            tag_text=' '.join(tags)
-            if any(bad in tag_text for bad in BAD): continue
-            if not any(any(term in t for t in tags) for term in scene['terms']): continue
+            if hit.get('id') in used or not tags_match(hit,scene): continue
             vids=hit.get('videos',{}); choice=vids.get('large') or vids.get('medium') or vids.get('small')
             if not choice or choice.get('width',0)<480 or not choice.get('url'): continue
             dest=WORK/f"clip_{hit['id']}.mp4"
             if not dest.exists():
                 v=requests.get(choice['url'],timeout=75); v.raise_for_status(); dest.write_bytes(v.content)
-            used.add(hit['id']); return dest
-    except Exception as e: print('Pixabay search failed:',e)
+            used.add(hit['id']); print(f"Matched video for {scene['name']}: {hit.get('tags','')}"); return dest
+    except Exception as e: print('Pixabay video search failed:',e)
+    return None
+
+def pixabay_image(scene):
+    if not PIXABAY_KEY: return None
+    try:
+        r=requests.get('https://pixabay.com/api/',params={'key':PIXABAY_KEY,'q':scene['q'],'image_type':'photo','orientation':'vertical','per_page':80,'safesearch':'true'},timeout=30)
+        r.raise_for_status(); hits=r.json().get('hits',[]); random.shuffle(hits)
+        for hit in hits:
+            if not tags_match(hit,scene): continue
+            url=hit.get('largeImageURL') or hit.get('webformatURL')
+            if not url: continue
+            dest=WORK/f"still_{hit['id']}.jpg"
+            if not dest.exists():
+                rr=requests.get(url,timeout=60); rr.raise_for_status(); dest.write_bytes(rr.content)
+            print(f"Matched still for {scene['name']}: {hit.get('tags','')}"); return dest
+    except Exception as e: print('Pixabay image search failed:',e)
     return None
 
 async def make_tts(text,path):
@@ -97,6 +131,7 @@ def main():
         run(['ffmpeg','-y','-i',str(audio_mp3),'-vn','-ac','1','-ar','44100','-c:a','pcm_s16le',str(audio_wav)])
         dur=probe_duration(audio_wav); total_audio += dur; wavs.append(audio_wav)
         source=pixabay_video(scene,used)
+        still=None if source else pixabay_image(scene)
         ass=WORK/f'sub_{i}.ass'; make_ass(ass,lines[i],dur)
         out=WORK/f'scene_{i}.mp4'
         if source:
@@ -105,7 +140,11 @@ def main():
                 run(['ffmpeg','-y','-stream_loop','-1','-i',str(source),'-vf',vf,'-an','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','21','-r',str(FPS),'-pix_fmt','yuv420p','-video_track_timescale','25000',str(out)])
             except Exception as e:
                 print('Clip processing fallback:',e); source=None
-        if not source:
+        if not source and still:
+            vf=f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},zoompan=z='min(zoom+0.0008,1.08)':d=1:s={W}x{H}:fps={FPS},ass={ass.as_posix()},fade=t=in:st=0:d=0.18,fade=t=out:st={max(0.1,dur-0.18):.3f}:d=0.18"
+            run(['ffmpeg','-y','-loop','1','-i',str(still),'-vf',vf,'-an','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','22','-r',str(FPS),'-pix_fmt','yuv420p',str(out)])
+        if not source and not still:
+            print(f"No verified asset for {scene['name']}; using labeled deep-sea fallback instead of unrelated footage")
             bg=WORK/f'bg_{i}.mp4'; make_fallback(bg,dur,i)
             vf=f"ass={ass.as_posix()},fade=t=in:st=0:d=0.18,fade=t=out:st={max(0.1,dur-0.18):.3f}:d=0.18"
             run(['ffmpeg','-y','-i',str(bg),'-vf',vf,'-an','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','22','-r',str(FPS),'-pix_fmt','yuv420p','-video_track_timescale','25000',str(out)])
@@ -121,7 +160,7 @@ def main():
     joined_wav=WORK/'joined_audio.wav'
     run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(audio_list),'-c:a','pcm_s16le',str(joined_wav)])
 
-    final=OUT/f"deepsea_v4_6_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    final=OUT/f"deepsea_v4_7_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
     # Audio timeline is authoritative. Clone the final video frame and pad audio for tiny rounding differences.
     run(['ffmpeg','-y','-i',str(video_only),'-i',str(joined_wav),'-filter_complex',
          '[0:v]tpad=stop_mode=clone:stop_duration=2[v];[1:a]apad[a]',
@@ -141,4 +180,3 @@ def main():
     print('VIDEO_READY:',final)
 
 if __name__=='__main__': main()
-
