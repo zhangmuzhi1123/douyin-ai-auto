@@ -156,17 +156,23 @@ def build_montage(assets, job, total):
     if not assets:
         still=job/"fallback.jpg"; make_fallback_scene(still,"知识探索")
         assets=[still]
-    # Give each scene a proportional segment and normalize to identical video specs.
-    seg=max(4.0,total/len(assets))
+
+    # 第三代：约4.2秒切换一个镜头；素材不足时循环不同片段，避免一个镜头撑满全片。
+    segment = 4.2
+    scene_count = max(1, int(total / segment) + 1)
     normalized=[]
-    for i,a in enumerate(assets):
+    for i in range(scene_count):
+        a = assets[i % len(assets)]
         out=job/f"scene_{i}.mp4"
         if a.suffix.lower() in (".jpg",".jpeg",".png"):
-            create_still_clip(a,out,seg)
+            create_still_clip(a,out,segment)
         else:
-            d=duration(str(a)); start=max(0,(d-seg)/2)
-            run(["ffmpeg","-y","-ss",f"{start:.2f}","-i",str(a),"-t",f"{seg:.2f}",
-                 "-vf",f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},eq=contrast=1.06:saturation=1.08",
+            d=duration(str(a))
+            # 同一素材再次使用时改变截取位置，尽量减少重复感。
+            max_start=max(0.0,d-segment)
+            start=min(max_start, (i // max(1,len(assets))) * 1.7 + (i % 3) * 0.35)
+            run(["ffmpeg","-y","-ss",f"{start:.2f}","-i",str(a),"-t",f"{segment:.2f}",
+                 "-vf",f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},eq=contrast=1.08:saturation=1.12",
                  "-an","-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p",str(out)])
         normalized.append(out)
     listing=job/"clips.txt"
@@ -176,13 +182,21 @@ def build_montage(assets, job, total):
          "-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p",str(joined)])
     return joined
 
+def make_hook_srt(text, path):
+    # 从口播第一句话提取开场钩子，前2.6秒显示，避免遮挡主体太久。
+    first = re.split(r"(?<=[。！？；])", text.strip())[0].strip()
+    hook = first[:22] if first else "你知道这是为什么吗？"
+    hook = hook.replace("&", "和").replace("<", "《").replace(">", "》")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("1\n00:00:00,250 --> 00:00:02,850\n" + hook + "\n\n")
+
 def subtitles(text,path,total):
     # Shorter subtitle chunks improve mobile readability.
     chunks=[]
     for sentence in re.split(r"(?<=[。！？；])",text):
         sentence=sentence.strip()
-        while len(sentence)>22:
-            chunks.append(sentence[:22]); sentence=sentence[22:]
+        while len(sentence)>18:
+            chunks.append(sentence[:18]); sentence=sentence[18:]
         if sentence: chunks.append(sentence)
     if not chunks: chunks=[text]
     weights=[max(1,len(x)) for x in chunks]; denom=sum(weights); cursor=0.0
@@ -194,14 +208,31 @@ def subtitles(text,path,total):
             start=cursor; cursor+=total*w/denom
             f.write(f"{i}\n{ts(start)} --> {ts(min(total,cursor))}\n{chunk}\n\n")
 
-def mux(video,audio,srt,out,total):
+def mux(video,audio,srt,hook_srt,out,total,job):
     sub=str(srt).replace("\\","\\\\").replace(":","\\:")
-    vf=(f"subtitles='{sub}':force_style='FontName=Noto Sans CJK SC,FontSize=19,"
+    hook=str(hook_srt).replace("\\","\\\\").replace(":","\\:")
+    vf=(f"subtitles='{hook}':force_style='FontName=Noto Sans CJK SC,FontSize=32,"
+        "Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,Outline=3,Shadow=1,"
+        "MarginV=520,Alignment=8',"
+        f"subtitles='{sub}':force_style='FontName=Noto Sans CJK SC,FontSize=25,"
         "PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,Outline=2,Shadow=1,"
-        "MarginV=150,Alignment=2'")
-    run(["ffmpeg","-y","-i",str(video),"-i",str(audio),"-t",f"{total:.3f}",
-         "-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","22",
-         "-c:a","aac","-b:a","128k","-shortest","-pix_fmt","yuv420p",str(out)])
+        "MarginV=230,Alignment=2'")
+    music_url=os.getenv("MUSIC_URL","").strip()
+    music_args=[]
+    if music_url:
+        music=job/"background_music.mp3"
+        if fetch(music_url,music):
+            music_args=["-stream_loop","-1","-i",str(music)]
+    if music_args:
+        run(["ffmpeg","-y","-i",str(video),"-i",str(audio),*music_args,
+             "-t",f"{total:.3f}","-vf",vf,
+             "-filter_complex","[1:a]volume=1.0[voice];[2:a]volume=0.10,afade=t=in:st=0:d=1.5,afade=t=out:st="+f"{max(0,total-2):.2f}"+":d=2[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+             "-map","0:v","-map","[aout]","-c:v","libx264","-preset","veryfast","-crf","22",
+             "-c:a","aac","-b:a","160k","-shortest","-pix_fmt","yuv420p",str(out)])
+    else:
+        run(["ffmpeg","-y","-i",str(video),"-i",str(audio),"-t",f"{total:.3f}",
+             "-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","22",
+             "-c:a","aac","-b:a","128k","-shortest","-pix_fmt","yuv420p",str(out)])
 
 def main():
     for n in range(VIDEOS_PER_RUN):
@@ -216,8 +247,9 @@ def main():
         assets=make_scene_clips(queries,job,total)
         montage=build_montage(assets,job,total)
         srt=job/"captions.srt"; subtitles(script,srt,total)
-        out=OUT/f"cinematic_{stamp}_{n}.mp4"
-        mux(montage,audio,srt,out,total)
+        hook=job/"hook.srt"; make_hook_srt(script,hook)
+        out=OUT/f"cinematic_v3_{stamp}_{n}.mp4"
+        mux(montage,audio,srt,hook,out,total,job)
         log(f"SUCCESS: {out} ({duration(str(out)):.1f}s)")
 
 if __name__=="__main__": main()
