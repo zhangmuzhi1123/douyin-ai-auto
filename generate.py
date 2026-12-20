@@ -23,6 +23,20 @@ SCENES = [
  {'name':'深海虾','q':'deep sea shrimp underwater','aliases':['deep sea shrimp'],'zh':['深海虾','虾'],'line':'深海虾适应了低温与黑暗，在海底寻找微小的食物。'},
  {'name':'深海鱼群','q':'deep sea fish school underwater dark','aliases':['deep sea fish','lanternfish'],'zh':['深海鱼','鱼群'],'line':'成群的深海鱼在幽暗水域中穿行，形成流动的银色光带。'},
 ]
+# Additional image-search phrases. These are tried only after strict video matching fails.
+IMAGE_QUERIES = {
+ '发光水母':['glowing jellyfish underwater photo','bioluminescent jellyfish ocean','jellyfish close up underwater'],
+ '透明水母':['moon jellyfish underwater photo','transparent jellyfish marine life','Aurelia aurita jellyfish'],
+ '鮟鱇鱼':['deep sea anglerfish photo','anglerfish underwater marine animal','black seadevil anglerfish'],
+ '皇带鱼':['oarfish Regalecus glesne photo','giant oarfish underwater','ribbonfish deep sea fish'],
+ '海底热液喷口':['hydrothermal vent black smoker ocean','deep sea hydrothermal vents seafloor','underwater black smoker vent'],
+ '深潜器':['deep sea ROV underwater vehicle','ocean exploration remotely operated vehicle','deep sea submersible underwater'],
+ '深海章鱼':['deep sea octopus underwater photo','Dumbo octopus deep sea','octopus marine animal seafloor'],
+ '深海海参':['deep sea sea cucumber photo','sea cucumber underwater marine animal','Peniagone sea cucumber deep sea'],
+ '深海虾':['deep sea shrimp underwater photo','deep sea prawn marine animal','Benthic shrimp deep ocean'],
+ '深海鱼群':['deep sea fish school underwater photo','lanternfish school deep sea','mesopelagic fish underwater']
+}
+
 BAD = {'person','people','man','woman','human','portrait','face','glasses','bed','bedroom','furniture','beach','shore','coast','landscape','mountain','river','waterfall','lake','forest','sky','sunset','boat','ship','aquarium','coral reef','reef','swimming pool','snorkeling','scuba diver','hotel','house','interior','sushi','restaurant','food','cuisine','rice','salmon','nigiri','chef','plate','dining','meal','christmas','santa','holiday','festive','cartoon','cute','toy','gift','military','navy','war','weapon','radar','surveillance','tactical'}
 
 
@@ -95,19 +109,31 @@ def pixabay_video(scene, used):
     return None
 
 def pixabay_image(scene):
+    """Try several subject-specific image queries; retain strict tag validation."""
     if not PIXABAY_KEY: return None
-    try:
-        r=requests.get('https://pixabay.com/api/',params={'key':PIXABAY_KEY,'q':scene['q'],'image_type':'photo','orientation':'vertical','per_page':80,'safesearch':'true'},timeout=30)
-        r.raise_for_status(); hits=r.json().get('hits',[]); random.shuffle(hits)
-        for hit in hits:
-            if not tags_match(hit,scene): continue
-            url=hit.get('largeImageURL') or hit.get('webformatURL')
-            if not url: continue
-            dest=WORK/f"still_{hit['id']}.jpg"
-            if not dest.exists():
-                rr=requests.get(url,timeout=60); rr.raise_for_status(); dest.write_bytes(rr.content)
-            print(f"Matched still for {scene['name']}: {hit.get('tags','')}"); return dest
-    except Exception as e: print('Pixabay image search failed:',e)
+    queries=[scene['q']] + IMAGE_QUERIES.get(scene['name'], [])
+    seen=set()
+    for query in queries:
+        try:
+            r=requests.get('https://pixabay.com/api/',params={
+                'key':PIXABAY_KEY,'q':query,'image_type':'photo',
+                'orientation':'all','per_page':100,'safesearch':'true',
+                'order':'popular'
+            },timeout=30)
+            r.raise_for_status(); hits=r.json().get('hits',[]); random.shuffle(hits)
+            for hit in hits:
+                if hit.get('id') in seen or not tags_match(hit,scene): continue
+                seen.add(hit.get('id'))
+                # Prefer reasonably large source images to avoid blurry vertical crops.
+                if hit.get('imageWidth',0)<600 or hit.get('imageHeight',0)<400: continue
+                url=hit.get('largeImageURL') or hit.get('webformatURL')
+                if not url: continue
+                dest=WORK/f"still_{hit['id']}.jpg"
+                if not dest.exists():
+                    rr=requests.get(url,timeout=60); rr.raise_for_status(); dest.write_bytes(rr.content)
+                print(f"Matched still for {scene['name']} via '{query}': {hit.get('tags','')}")
+                return dest
+        except Exception as e: print(f"Pixabay image search failed for '{query}':",e)
     return None
 
 async def make_tts(text,path):
@@ -166,7 +192,7 @@ def main():
     joined_wav=WORK/'joined_audio.wav'
     run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(audio_list),'-c:a','pcm_s16le',str(joined_wav)])
 
-    final=OUT/f"deepsea_v4_8_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    final=OUT/f"deepsea_v4_9_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
     # Audio timeline is authoritative. Clone the final video frame and pad audio for tiny rounding differences.
     run(['ffmpeg','-y','-i',str(video_only),'-i',str(joined_wav),'-filter_complex',
          '[0:v]tpad=stop_mode=clone:stop_duration=2[v];[1:a]apad[a]',
@@ -184,6 +210,6 @@ def main():
             mixed.replace(final)
         except Exception as e: print('Music skipped:',e)
     print('VIDEO_READY:',final)
-    print('ASSET_POLICY: rejected weak or conflicting Pixabay tags; neutral fallback is intentional')
+    print('ASSET_POLICY: strict tag validation; tried multiple subject-specific photo queries; neutral fallback is intentional')
 
 if __name__=='__main__': main()
