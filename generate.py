@@ -1,315 +1,223 @@
-import json
-import os
-import random
-import re
-import subprocess
-import sys
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
+import json, os, random, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
 OUT.mkdir(exist_ok=True)
-
 PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 DOUBAO_KEY = os.getenv("DOUBAO_API_KEY", "").strip()
-# The Endpoint/model ID shown in the user's Volcengine console screenshot.
 DOUBAO_MODEL = os.getenv("DOUBAO_MODEL", "doubao-seed-2-2-turbo-261215").strip()
 TTS_VOICE = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
 VIDEOS_PER_RUN = max(1, int(os.getenv("VIDEOS_PER_RUN", "1")))
 W, H, FPS = 1080, 1920, 25
 
 TOPICS = [
-    ("历史知识", "讲一个有可靠史料依据的历史知识，避免编造考古发现。"),
-    ("科技科普", "讲一个已经有公开研究或可靠资料支持的科技知识，避免夸大。"),
-    ("自然地理", "讲一个真实的自然地理现象，解释原因并提醒知识边界。"),
-    ("生活常识", "讲一个实用且有依据的生活科学知识。"),
+    ("奇妙动物世界", "用一个真实、有趣的动物知识做短视频，避免编造。", ["owl wildlife", "cat eyes night", "fox forest", "wildlife close up"]),
+    ("未解科学现象", "解释一个有科学依据、仍有研究空间的自然或科学现象，不要把猜测说成事实。", ["scientist laboratory", "space telescope", "ocean underwater", "scientific experiment"]),
+    ("历史冷知识", "讲一个有可靠史料依据的历史细节，不要虚构人物、事件和数据。", ["ancient ruins", "historical architecture", "museum artifacts", "old city aerial"]),
+    ("自然地理", "讲一个真实的自然地理现象，解释原因。", ["dramatic mountains", "ocean waves", "volcano landscape", "aerial forest"]),
 ]
+FALLBACKS = {
+    "奇妙动物世界": ("为什么有些动物在微弱光线下行动自如？这和它们长期适应夜间环境有关。部分夜行动物的眼睛拥有更适合收集微弱光线的结构，视网膜中的感光细胞也有不同特点。有些动物眼内还有反光层，能让光线再次经过感光区域，提高弱光利用效率。不过，这不代表它们能在完全漆黑的环境中看见东西。不同动物还会结合听觉、嗅觉和触觉来判断周围环境。夜行能力不是超能力，而是自然选择形成的一套生存策略。", ["owl wildlife", "cat eyes close up", "fox at night", "wildlife forest"]),
+    "未解科学现象": ("为什么深海看起来像一个完全不同的世界？阳光进入海水后会逐渐被吸收，不同波长的光消失速度也不同，因此海洋越深，环境通常越暗，颜色也会发生变化。许多深海生物演化出了适应黑暗、高压和食物稀少环境的身体特征。有些生物还能产生生物荧光，用于交流、伪装或捕食。但深海并不是一个静止的世界，那里仍然存在复杂的生态关系。科学家借助深潜器和遥控设备，才逐步揭开它的面貌。", ["deep sea underwater", "bioluminescent ocean", "submarine ocean", "deep sea creatures"]),
+    "历史冷知识": ("古代城市为什么常常依河而建？河流能提供饮用水，也方便灌溉农田和运输货物。对早期城市来说，稳定的水源意味着更容易养活人口，河道还可能成为天然交通路线。不过，靠近河流也有洪水和疾病传播等风险，因此城市发展往往需要堤坝、渠道和水利管理。观察古代城市遗址的分布，可以发现水资源、地形和贸易路线经常共同影响城市的兴起。", ["ancient city river", "historical ruins", "old architecture", "river aerial"]),
+    "自然地理": ("为什么从高空看，河流常常会弯弯曲曲？水流会受到地形、流速和河岸材料影响。在弯道处，水流对外侧河岸的冲刷通常更强，内侧则更容易沉积泥沙。经过很长时间，弯道可能逐渐变得明显，形成蜿蜒河道。河流并不是随意改变方向，而是在持续调整水流和泥沙之间的关系。卫星影像让我们能清楚看到这种地貌过程留下的痕迹。", ["winding river aerial", "river landscape drone", "river bend", "mountain river"]),
+}
 
-FALLBACK_SCRIPTS = [
-    "你有没有想过，为什么天空有时会呈现出特别鲜艳的颜色？这通常和阳光穿过大气层的路径有关。阳光包含多种颜色，不同颜色的光在空气分子和微小颗粒作用下，会发生不同程度的散射。日出日落时，阳光要穿过更厚的大气层，短波长的蓝光更容易被散射到其他方向，红色和橙色就更容易进入我们的视线。当然，云层、湿度和空气中的颗粒物也会改变最终效果。下次看到漂亮的晚霞，不妨留意一下云层和天气变化。",
-    "为什么有些动物能在黑暗中看得比人类更清楚？关键在于眼睛结构和生活习性。有些夜行动物拥有更适合弱光环境的视网膜结构，眼睛还能通过特殊的反光层提高光线利用率。不过，夜视能力并不意味着它们能在完全没有光的环境里看见东西。不同动物适应黑暗的方式也不一样，有的依靠灵敏的听觉，有的依靠嗅觉，还有的能感知人类不容易察觉的环境信号。自然界的感官设计，远比我们想象的丰富。",
-]
-
-def log(message):
-    print(message, flush=True)
-
-def run(cmd, check=True):
+def log(s): print(s, flush=True)
+def run(cmd):
     log("RUN: " + " ".join(map(str, cmd)))
-    return subprocess.run(
-        [str(x) for x in cmd],
-        check=check,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
+    p = subprocess.run([str(x) for x in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode:
+        raise RuntimeError(p.stdout[-5000:])
+    return p.stdout
 
-def ffprobe_duration(path):
+def duration(path):
     try:
-        result = run([
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", str(path)
-        ])
-        return max(0.0, float(result.stdout.strip()))
-    except Exception as exc:
-        log(f"ffprobe duration failed: {exc}")
-        return 0.0
+        return float(run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",path]).strip())
+    except Exception: return 0.0
 
-def parse_response_text(data):
-    # Responses API commonly returns output[].content[].text.
-    if isinstance(data.get("output_text"), str) and data["output_text"].strip():
-        return data["output_text"].strip()
-    pieces = []
-    for item in data.get("output", []):
-        if not isinstance(item, dict):
-            continue
-        for content in item.get("content", []):
-            if isinstance(content, dict) and isinstance(content.get("text"), str):
-                pieces.append(content["text"])
-    if pieces:
-        return "\n".join(pieces).strip()
-    # Compatibility fallback for Chat Completions-shaped responses.
-    try:
-        return data["choices"][0]["message"]["content"].strip()
-    except Exception:
-        raise ValueError("API response contains no readable text")
+def response_text(d):
+    if d.get("output_text"): return d["output_text"]
+    parts=[]
+    for item in d.get("output",[]):
+        for c in item.get("content",[]) if isinstance(item,dict) else []:
+            if isinstance(c,dict) and c.get("text"): parts.append(c["text"])
+    if parts: return "\n".join(parts)
+    try: return d["choices"][0]["message"]["content"]
+    except Exception: raise ValueError("No text in model response")
 
-def get_script(topic, instruction, seed):
-    random.seed(seed)
-    fallback = random.choice(FALLBACK_SCRIPTS)
-    fallback_keywords = ["nature landscape", "science background", "cinematic nature"]
-
+def make_script(topic, instruction, default_keywords):
+    fallback, fallback_kw = FALLBACKS[topic]
     if not DOUBAO_KEY:
-        log("DOUBAO_API_KEY is not configured; using built-in script.")
-        return fallback, fallback_keywords
-
+        log("No DOUBAO_API_KEY; using safe built-in script.")
+        return fallback, fallback_kw
     prompt = (
-        "你是中文短视频口播文案编辑。写一段约180至260字的中文口播稿。"
-        "开头有吸引力，中间解释清楚，结尾自然收束。"
-        "只讲有依据的事实，不要编造研究、人物、数据或新闻。"
-        "同时提供3个具体、可视化的英文素材搜索关键词。"
-        '只返回JSON：{"script":"...","keywords":["...","...","..."]}'
+        "你是中文纪录片短视频编导。写一段约180-240字的中文口播稿，开头3秒有悬念，"
+        "语言自然、事实准确，不编造数据或研究。按叙事顺序给出4个适合真实纪录片实拍素材的英文搜索词。"
+        '只返回JSON：{"script":"口播稿","visual_queries":["query1","query2","query3","query4"]}'
     )
-    payload = {
-        "model": DOUBAO_MODEL,
-        "input": [
-            {"role": "system", "content": [{"type": "input_text", "text": prompt}]},
-            {"role": "user", "content": [{"type": "input_text", "text": f"主题：{topic}。方向：{instruction}"}]},
-        ],
-        "max_output_tokens": 900,
-    }
-    request = urllib.request.Request(
-        "https://ark.cn-beijing.volces.com/api/v3/responses",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {DOUBAO_KEY}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
+    payload={"model":DOUBAO_MODEL,"input":[
+        {"role":"system","content":[{"type":"input_text","text":prompt}]},
+        {"role":"user","content":[{"type":"input_text","text":f"主题：{topic}。要求：{instruction}"}]}
+    ],"max_output_tokens":1000}
+    req=urllib.request.Request("https://ark.cn-beijing.volces.com/api/v3/responses",
+        data=json.dumps(payload,ensure_ascii=False).encode(),
+        headers={"Authorization":f"Bearer {DOUBAO_KEY}","Content-Type":"application/json"},method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        content = parse_response_text(data)
-        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.I)
-        start, end = content.find("{"), content.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError("Model did not return a JSON object")
-        parsed = json.loads(content[start:end + 1])
-        script = str(parsed.get("script", "")).strip()
-        keywords = parsed.get("keywords", [])
-        if not isinstance(keywords, list):
-            keywords = []
-        keywords = [str(k).strip() for k in keywords if str(k).strip()]
-        if len(script) < 60:
-            raise ValueError("Generated script is too short")
-        log(f"Doubao script generated ({len(script)} chars).")
-        return script, keywords[:5] or fallback_keywords
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:1000]
-        log(f"Doubao HTTP {exc.code}: {detail}")
-    except Exception as exc:
-        log(f"Doubao unavailable; using fallback script: {type(exc).__name__}: {exc}")
-    return fallback, fallback_keywords
+        with urllib.request.urlopen(req,timeout=90) as r: data=json.loads(r.read().decode())
+        raw=re.sub(r"^```(?:json)?\s*|\s*```$","",response_text(data).strip(),flags=re.I)
+        obj=json.loads(raw[raw.find("{"):raw.rfind("}")+1])
+        text=obj.get("script","").strip()
+        queries=obj.get("visual_queries",[])
+        queries=[str(x).strip() for x in queries if str(x).strip()] if isinstance(queries,list) else []
+        if len(text)<60: raise ValueError("Script too short")
+        return text, (queries[:6] or default_keywords)
+    except urllib.error.HTTPError as e:
+        log(f"Doubao HTTP {e.code}: {e.read().decode(errors='replace')[:800]}")
+    except Exception as e: log(f"Doubao failed, fallback used: {e}")
+    return fallback, fallback_kw
 
-def pixabay_search(endpoint, query, per_page=5):
-    if not PIXABAY_KEY:
-        log("PIXABAY_API_KEY not configured; will use generated background.")
-        return []
-    params = {
-        "key": PIXABAY_KEY,
-        "q": query,
-        "per_page": str(per_page),
-        "safesearch": "true",
-    }
-    url = endpoint + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+def pixabay(query, is_video=True, count=8):
+    if not PIXABAY_KEY: return []
+    endpoint="https://pixabay.com/api/videos/" if is_video else "https://pixabay.com/api/"
+    params={"key":PIXABAY_KEY,"q":query,"per_page":str(count),"safesearch":"true"}
+    req=urllib.request.Request(endpoint+"?"+urllib.parse.urlencode(params),headers={"User-Agent":"Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        hits = data.get("hits", [])
-        log(f"Pixabay {endpoint} query '{query}' returned {len(hits)} results.")
-        return hits
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:500]
-        log(f"Pixabay HTTP {exc.code} for {endpoint}: {detail}")
-    except Exception as exc:
-        log(f"Pixabay search failed: {exc}")
+        with urllib.request.urlopen(req,timeout=35) as r: return json.loads(r.read().decode()).get("hits",[])
+    except urllib.error.HTTPError as e:
+        log(f"Pixabay HTTP {e.code}: {e.read().decode(errors='replace')[:350]}")
+    except Exception as e: log(f"Pixabay search error: {e}")
     return []
 
-def download(url, destination):
+def fetch(url,path):
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=90) as response, open(destination, "wb") as out:
-            out.write(response.read())
-        return Path(destination).stat().st_size > 1000
-    except Exception as exc:
-        log(f"Download failed: {exc}")
-        return False
+        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
+        with urllib.request.urlopen(req,timeout=90) as r, open(path,"wb") as f: f.write(r.read())
+        return Path(path).stat().st_size>5000
+    except Exception as e:
+        log(f"Asset download failed: {e}"); return False
 
-def make_fallback_image(path, title):
-    # A locally generated background means the workflow can still produce an MP4
-    # when Pixabay has no key or returns an API error.
-    from PIL import Image, ImageDraw, ImageFont
-    image = Image.new("RGB", (W, H))
-    pixels = image.load()
-    for y in range(H):
-        t = y / max(1, H - 1)
-        color = (int(12 + 20*t), int(28 + 38*t), int(55 + 70*t))
-        for x in range(W):
-            pixels[x, y] = color
-    draw = ImageDraw.Draw(image)
-    font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
-    try:
-        font = ImageFont.truetype(font_path, 64)
-    except Exception:
-        font = ImageFont.load_default()
-    draw.rounded_rectangle((70, 700, W-70, 1190), radius=36, fill=(8, 18, 35))
-    draw.text((110, 850), title[:18], font=font, fill=(255, 255, 255))
-    draw.text((110, 970), "AI知识短视频", font=font, fill=(180, 220, 255))
-    image.save(path, quality=92)
-
-def image_to_clip(image_path, output_path, duration):
-    frames = max(1, int(duration * FPS))
-    run([
-        "ffmpeg", "-y", "-loop", "1", "-i", str(image_path),
-        "-vf",
-        f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-        f"zoompan=z='min(zoom+0.0005,1.12)':d={frames}:s={W}x{H}:fps={FPS}",
-        "-t", f"{duration:.3f}", "-r", str(FPS),
-        "-an", "-c:v", "libx264", "-preset", "veryfast",
-        "-pix_fmt", "yuv420p", str(output_path),
-    ])
-
-def find_video_url(hit):
-    videos = hit.get("videos", {})
-    for quality in ("medium", "small", "large", "tiny"):
-        item = videos.get(quality, {})
-        if item.get("url"):
-            return item["url"]
+def video_url(hit):
+    v=hit.get("videos",{})
+    for q in ("medium","small","large","tiny"):
+        if v.get(q,{}).get("url"): return v[q]["url"]
     return None
 
-def make_subtitles(text, srt_path, duration):
-    sentences = [s.strip() for s in re.split(r"(?<=[。！？；\n])", text) if s.strip()]
-    if not sentences:
-        sentences = [text]
-    total = sum(len(s) for s in sentences) or 1
-    elapsed = 0.0
-    def stamp(seconds):
-        ms_total = int(max(0, seconds) * 1000)
-        hours, rem = divmod(ms_total, 3600000)
-        minutes, rem = divmod(rem, 60000)
-        seconds_i, ms = divmod(rem, 1000)
-        return f"{hours:02}:{minutes:02}:{seconds_i:02},{ms:03}"
-    with open(srt_path, "w", encoding="utf-8") as file:
-        for index, sentence in enumerate(sentences, 1):
-            start = elapsed
-            elapsed += len(sentence) / total * duration
-            # Ensure each subtitle has a positive display interval.
-            end = max(start + 0.25, elapsed)
-            file.write(f"{index}\n{stamp(start)} --> {stamp(min(duration, end))}\n{sentence}\n\n")
+def make_scene_clips(queries, job, target_seconds):
+    clips=[]
+    # Seek several distinct stock-footage scenes, not one repeated background.
+    for q in queries:
+        if len(clips)>=5: break
+        hits=pixabay(q,True,8)
+        random.shuffle(hits)
+        for hit in hits:
+            url=video_url(hit)
+            if not url: continue
+            raw=job/f"raw_{len(clips)}.mp4"
+            if not fetch(url,raw): continue
+            d=duration(str(raw))
+            if d<3: continue
+            clips.append(raw); log(f"Downloaded scene {len(clips)} for query: {q}")
+            break
+    if not clips:
+        # Still-photo fallback: each distinct search can become its own subtle-motion scene.
+        for q in queries[:4]:
+            hits=pixabay(q,False,5); random.shuffle(hits)
+            for hit in hits:
+                url=hit.get("largeImageURL") or hit.get("webformatURL")
+                img=job/f"still_{len(clips)}.jpg"
+                if url and fetch(url,img):
+                    clips.append(img); break
+    return clips
 
-def make_final_video(source_path, audio_path, srt_path, output_path, duration):
-    subtitle_path = str(srt_path).replace("\\", r"\\").replace(":", r"\:")
-    vf = (
-        f"scale={W}:{H}:force_original_aspect_ratio=increase,"
-        f"crop={W}:{H},"
-        f"subtitles='{subtitle_path}':force_style="
-        "'FontName=Noto Sans CJK SC,FontSize=22,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,Outline=2,Shadow=1,MarginV=110,Alignment=2'"
-    )
-    run([
-        "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(source_path),
-        "-i", str(audio_path), "-t", f"{duration:.3f}",
-        "-vf", vf, "-r", str(FPS),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-        "-c:a", "aac", "-b:a", "128k", "-shortest",
-        "-pix_fmt", "yuv420p", str(output_path),
-    ])
+def create_still_clip(img, out, seconds):
+    frames=max(1,int(seconds*FPS))
+    run(["ffmpeg","-y","-loop","1","-i",str(img),"-vf",
+         f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},zoompan=z='min(zoom+0.0006,1.10)':d={frames}:s={W}x{H}:fps={FPS}",
+         "-t",f"{seconds:.3f}","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(out)])
+
+def make_fallback_scene(path, title):
+    from PIL import Image, ImageDraw, ImageFont
+    im=Image.new("RGB",(W,H)); p=im.load()
+    for y in range(H):
+        t=y/(H-1); col=(int(8+15*t),int(20+25*t),int(38+55*t))
+        for x in range(W): p[x,y]=col
+    d=ImageDraw.Draw(im)
+    try: f=ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",58)
+    except: f=ImageFont.load_default()
+    d.rounded_rectangle((65,690,W-65,1220),radius=38,fill=(10,18,30))
+    d.text((110,850),title,font=f,fill="white")
+    d.text((110,970),"真实知识 · 影像纪录",font=f,fill=(190,215,235))
+    im.save(path)
+
+def build_montage(assets, job, total):
+    if not assets:
+        still=job/"fallback.jpg"; make_fallback_scene(still,"知识探索")
+        assets=[still]
+    # Give each scene a proportional segment and normalize to identical video specs.
+    seg=max(4.0,total/len(assets))
+    normalized=[]
+    for i,a in enumerate(assets):
+        out=job/f"scene_{i}.mp4"
+        if a.suffix.lower() in (".jpg",".jpeg",".png"):
+            create_still_clip(a,out,seg)
+        else:
+            d=duration(str(a)); start=max(0,(d-seg)/2)
+            run(["ffmpeg","-y","-ss",f"{start:.2f}","-i",str(a),"-t",f"{seg:.2f}",
+                 "-vf",f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},eq=contrast=1.06:saturation=1.08",
+                 "-an","-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p",str(out)])
+        normalized.append(out)
+    listing=job/"clips.txt"
+    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in normalized),encoding="utf-8")
+    joined=job/"montage.mp4"
+    run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(listing),"-t",f"{total:.3f}",
+         "-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p",str(joined)])
+    return joined
+
+def subtitles(text,path,total):
+    # Shorter subtitle chunks improve mobile readability.
+    chunks=[]
+    for sentence in re.split(r"(?<=[。！？；])",text):
+        sentence=sentence.strip()
+        while len(sentence)>22:
+            chunks.append(sentence[:22]); sentence=sentence[22:]
+        if sentence: chunks.append(sentence)
+    if not chunks: chunks=[text]
+    weights=[max(1,len(x)) for x in chunks]; denom=sum(weights); cursor=0.0
+    def ts(t):
+        ms=int(t*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
+        return f"{h:02}:{m:02}:{s:02},{ms:03}"
+    with open(path,"w",encoding="utf-8") as f:
+        for i,(chunk,w) in enumerate(zip(chunks,weights),1):
+            start=cursor; cursor+=total*w/denom
+            f.write(f"{i}\n{ts(start)} --> {ts(min(total,cursor))}\n{chunk}\n\n")
+
+def mux(video,audio,srt,out,total):
+    sub=str(srt).replace("\\","\\\\").replace(":","\\:")
+    vf=(f"subtitles='{sub}':force_style='FontName=Noto Sans CJK SC,FontSize=19,"
+        "PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,Outline=2,Shadow=1,"
+        "MarginV=150,Alignment=2'")
+    run(["ffmpeg","-y","-i",str(video),"-i",str(audio),"-t",f"{total:.3f}",
+         "-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","22",
+         "-c:a","aac","-b:a","128k","-shortest","-pix_fmt","yuv420p",str(out)])
 
 def main():
-    for index in range(VIDEOS_PER_RUN):
-        seed = int(time.time()) + index
-        topic, instruction = random.choice(TOPICS)
-        script, keywords = get_script(topic, instruction, seed)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        job = ROOT / f"job_{stamp}_{index}"
-        job.mkdir(exist_ok=True)
+    for n in range(VIDEOS_PER_RUN):
+        topic,instruction,default_queries=random.choice(TOPICS)
+        script,queries=make_script(topic,instruction,default_queries)
+        stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
+        job=ROOT/f"job_{stamp}_{n}"; job.mkdir(exist_ok=True)
+        audio=job/"voice.mp3"
+        run([sys.executable,"-m","edge_tts","--voice",TTS_VOICE,"--text",script,"--write-media",str(audio)])
+        total=duration(str(audio))
+        if total<5: raise RuntimeError("Narration audio generation failed or too short.")
+        assets=make_scene_clips(queries,job,total)
+        montage=build_montage(assets,job,total)
+        srt=job/"captions.srt"; subtitles(script,srt,total)
+        out=OUT/f"cinematic_{stamp}_{n}.mp4"
+        mux(montage,audio,srt,out,total)
+        log(f"SUCCESS: {out} ({duration(str(out)):.1f}s)")
 
-        audio = job / "voice.mp3"
-        tts = [
-            sys.executable, "-m", "edge_tts",
-            "--voice", TTS_VOICE, "--text", script,
-            "--write-media", str(audio),
-        ]
-        run(tts)
-        duration = ffprobe_duration(audio)
-        if duration < 5:
-            raise RuntimeError(f"Generated narration is too short ({duration:.1f}s)")
-
-        source = None
-        for keyword in keywords + ["nature landscape"]:
-            hits = pixabay_search("https://pixabay.com/api/videos/", keyword, 5)
-            for hit in hits:
-                video_url = find_video_url(hit)
-                candidate = job / "source.mp4"
-                if video_url and download(video_url, candidate):
-                    source = candidate
-                    break
-            if source:
-                break
-
-        if source is None:
-            # Try still images before creating a local fallback graphic.
-            for keyword in keywords + ["nature landscape"]:
-                hits = pixabay_search("https://pixabay.com/api/", keyword, 5)
-                for hit in hits:
-                    image_url = hit.get("largeImageURL") or hit.get("webformatURL")
-                    candidate = job / "source.jpg"
-                    if image_url and download(image_url, candidate):
-                        source = candidate
-                        image_to_clip(source, job / "source.mp4", duration)
-                        source = job / "source.mp4"
-                        break
-                if source:
-                    break
-
-        if source is None:
-            image_path = job / "fallback.jpg"
-            make_fallback_image(image_path, topic)
-            source = job / "source.mp4"
-            image_to_clip(image_path, source, duration)
-
-        subtitles = job / "subtitles.srt"
-        make_subtitles(script, subtitles, duration)
-        output = OUT / f"video_{stamp}_{index}.mp4"
-        make_final_video(source, audio, subtitles, output, duration)
-        log(f"VIDEO_CREATED={output}")
-        log(f"Video duration: {ffprobe_duration(output):.1f}s")
-
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()
