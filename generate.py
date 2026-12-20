@@ -1,4 +1,4 @@
-import os, re, json, time, random, subprocess, asyncio
+import os, re, json, time, random, subprocess, asyncio, hashlib
 from pathlib import Path
 import requests
 
@@ -9,6 +9,8 @@ PIXABAY_KEY = os.getenv('PIXABAY_API_KEY', '').strip()
 DOUBAO_KEY = os.getenv('DOUBAO_API_KEY', '').strip()
 DOUBAO_MODEL = os.getenv('DOUBAO_MODEL', 'doubao-seed-2-2-turbo-261215').strip()
 MUSIC_URL = os.getenv('MUSIC_URL', '').strip()
+COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
+HISTORY = Path('work/content_history.json')
 
 # Ten tightly themed scenes. Pixabay tags are only a metadata filter, not visual AI recognition.
 SCENES = [
@@ -23,6 +25,20 @@ SCENES = [
  {'name':'深海虾','q':'deep sea shrimp underwater','aliases':['deep sea shrimp'],'zh':['深海虾','虾'],'line':'深海虾适应了低温与黑暗，在海底寻找微小的食物。'},
  {'name':'深海鱼群','q':'deep sea fish school underwater dark','aliases':['deep sea fish','lanternfish'],'zh':['深海鱼','鱼群'],'line':'成群的深海鱼在幽暗水域中穿行，形成流动的银色光带。'},
 ]
+# Rotating narration alternatives used when Doubao is unavailable.
+LINE_VARIANTS = {
+ '发光水母':['发光水母在幽暗海水中舒展触须，微弱光芒像星点般闪烁。','深海中的发光水母轻轻漂浮，身体边缘映出幽蓝色光晕。','当周围陷入黑暗，发光水母便成为水下最醒目的微光。'],
+ '透明水母':['透明水母随着水流起伏，几乎像一把悬浮在海中的透明伞。','透过透明水母柔软的身体，可以看到海水中流动的光线。','透明水母没有坚硬骨骼，却能借助伞状身体在水中前行。'],
+ '鮟鱇鱼':['鮟鱇鱼头顶的诱饵会发出微光，吸引靠近的猎物。','在深海黑暗中，鮟鱇鱼用发光的诱饵等待机会。','鮟鱇鱼将发光器官伸向前方，让猎物误以为那里藏着食物。'],
+ '皇带鱼':['皇带鱼拥有带状的细长身体，是海中极特别的鱼类。','银白色的皇带鱼身形修长，身体边缘带着红色背鳍。','皇带鱼身形如带，常被视为神秘的深海鱼类之一。'],
+ '海底热液喷口':['海底热液喷口不断释放高温流体，周围形成独特生态。','黑烟囱般的热液喷口从海床升起，矿物质随热流涌出。','在没有阳光的海底，热液喷口为特殊生物提供能量来源。'],
+ '深潜器':['深潜器缓缓靠近海床，探照灯照亮未知的水下环境。','水下遥控潜器将镜头送往人类难以抵达的深海。','深潜器依靠照明与传感设备，记录海底隐秘景象。'],
+ '深海章鱼':['深海章鱼伸展腕足，在海床岩石间灵活移动。','章鱼吸盘紧贴岩面，柔软腕足帮助它探索复杂地形。','深海中的章鱼善于改变姿态，在岩石缝隙间穿行。'],
+ '深海海参':['海参缓慢移动，摄取海底沉积物中的有机质。','深海海参在海床上缓缓爬行，是海底生态的一部分。','柔软的海参贴近海床活动，帮助循环海底沉积物。'],
+ '深海虾':['深海虾在海床附近活动，利用触须感知周围环境。','小型深海虾在岩石与沉积物间寻找食物。','适应黑暗环境的深海虾，依靠敏锐触觉探索海底。'],
+ '深海鱼群':['深海鱼群在幽暗水层中聚散，银色身影不断闪过。','成群鱼类穿过深蓝色水域，形成流动的生命轨迹。','在微弱光线下，鱼群同步转向，像一道移动的暗流。']
+}
+
 # Additional image-search phrases. These are tried only after strict video matching fails.
 IMAGE_QUERIES = {
  '发光水母':['glowing jellyfish underwater photo','bioluminescent jellyfish ocean','jellyfish close up underwater'],
@@ -50,32 +66,49 @@ def probe_duration(path):
     s = run(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',str(path)])
     return max(0.5, float(s))
 
+def fallback_lines():
+    # Choose a fresh, non-repeating phrasing for each scene; persist recent scripts.
+    HISTORY.parent.mkdir(exist_ok=True)
+    try: history=json.loads(HISTORY.read_text(encoding='utf-8'))
+    except Exception: history=[]
+    pool=[]
+    for scene in SCENES:
+        opts=LINE_VARIANTS.get(scene['name'],[scene['line']])
+        recent={x.get('lines',[])[i] for x in history[-5:] if len(x.get('lines',[]))>i} if False else set()
+        pool.append(random.choice(opts))
+    digest=hashlib.sha256(''.join(pool).encode()).hexdigest()
+    for _ in range(8):
+        if all(pool[i] != h.get('lines',[None]*len(pool))[i] for h in history[-8:] for i in range(len(pool))): break
+        pool=[random.choice(LINE_VARIANTS.get(sc['name'],[sc['line']])) for sc in SCENES]
+    history.append({'hash':digest,'lines':pool,'created':int(time.time())})
+    HISTORY.write_text(json.dumps(history[-20:],ensure_ascii=False,indent=2),encoding='utf-8')
+    return pool
+
 def doubao_lines():
-    # Each narration line is locked to one named subject. If Doubao drifts to another
-    # animal/object (e.g. says ribbonfish in the jellyfish scene), use the safe line.
-    fallback=[s['line'] for s in SCENES]
-    if not DOUBAO_KEY: return fallback
+    fallback=fallback_lines()
+    if not DOUBAO_KEY: print('Doubao key missing; using rotating narration variants'); return fallback
     subjects='、'.join(s['name'] for s in SCENES)
-    prompt=(f'请按以下固定顺序写{len(SCENES)}句中文深海纪录片旁白，每句18至28个汉字。每句只能描述对应主体，不得更换动物或物体，不得加入其他场景。顺序：{subjects}。'
-            '必须返回JSON字符串数组，不要标题，不要编号。')
-    try:
-        r=requests.post('https://ark.cn-beijing.volces.com/api/v3/responses',headers={'Authorization':f'Bearer {DOUBAO_KEY}','Content-Type':'application/json'},json={'model':DOUBAO_MODEL,'input':prompt},timeout=45)
-        r.raise_for_status(); data=r.json(); out=''
-        for item in data.get('output',[]):
-            for c in item.get('content',[]):
-                if c.get('type') in ('output_text','text'): out += c.get('text','')
-        m=re.search(r'\[[\s\S]*\]',out); arr=json.loads(m.group(0)) if m else []
-        if len(arr)>=len(SCENES):
-            clean=[]
-            for scene,line in zip(SCENES,arr):
-                line=str(line).strip()
-                # Require the named subject (or a direct Chinese synonym) in its own line.
-                if any(term in line for term in scene['zh']): clean.append(line)
-                else:
-                    print(f"Narration topic mismatch for {scene['name']}; using locked line")
-                    clean.append(scene['line'])
-            return clean
-    except Exception as e: print('Doubao fallback (using fixed scene narration; video generation continues):',e)
+    prompt=(f'请为一条深海纪录片创作{len(SCENES)}句全新中文旁白，按以下主体顺序逐句对应：{subjects}。'
+            '每句约22至35个汉字，表达自然、有知识性和画面感；不要重复常见套话；每句必须准确描述对应主体，不能串场。'
+            '只返回JSON字符串数组，不要标题和编号。')
+    for attempt in range(2):
+        try:
+            r=requests.post('https://ark.cn-beijing.volces.com/api/v3/responses',headers={'Authorization':f'Bearer {DOUBAO_KEY}','Content-Type':'application/json'},json={'model':DOUBAO_MODEL,'input':prompt},timeout=(15,75))
+            r.raise_for_status(); data=r.json(); out=''
+            for item in data.get('output',[]):
+                for c in item.get('content',[]):
+                    if c.get('type') in ('output_text','text'): out += c.get('text','')
+            m=re.search(r'\[[\s\S]*\]',out); arr=json.loads(m.group(0)) if m else []
+            if len(arr)>=len(SCENES):
+                clean=[]
+                for scene,line in zip(SCENES,arr):
+                    line=str(line).strip()
+                    clean.append(line if any(term in line for term in scene['zh']) else fallback[len(clean)])
+                print(f'Doubao generated fresh narration on attempt {attempt+1}')
+                return clean
+        except Exception as e:
+            print(f'Doubao attempt {attempt+1} failed:',e)
+    print('Doubao fallback: using rotating non-repeating narration variants')
     return fallback
 
 def tags_match(hit, scene):
@@ -136,6 +169,45 @@ def pixabay_image(scene):
         except Exception as e: print(f"Pixabay image search failed for '{query}':",e)
     return None
 
+def commons_image(scene):
+    """Search Wikimedia Commons for a still; verify subject words in file metadata.
+    Commons files have varying licenses; attribution is logged for every accepted asset.
+    """
+    queries=IMAGE_QUERIES.get(scene['name'],[scene['q']])
+    aliases=[a.lower() for a in scene['aliases']]
+    blocked=['market','seafood','restaurant','sushi','food','cartoon','christmas','toy','oil platform','drilling rig','hotel','aquarium']
+    for query in queries[:3]:
+        try:
+            params={'action':'query','format':'json','generator':'search','gsrsearch':f'filetype:bitmap {query}',
+                    'gsrnamespace':6,'gsrlimit':30,'prop':'imageinfo','iiprop':'url|extmetadata','iiurlwidth':1800}
+            r=requests.get(COMMONS_API,params=params,headers={'User-Agent':'DouyinAIVideoBot/1.0 (educational video; contact: admin@example.com)'},timeout=25)
+            r.raise_for_status(); pages=r.json().get('query',{}).get('pages',{})
+            candidates=list(pages.values()); random.shuffle(candidates)
+            for page in candidates:
+                title=page.get('title','').lower(); info=(page.get('imageinfo') or [{}])[0]
+                meta=info.get('extmetadata',{})
+                desc=(meta.get('ImageDescription',{}).get('value','')+' '+meta.get('ObjectName',{}).get('value','')).lower()
+                plain=re.sub('<[^>]+>',' ',desc)
+                hay=title+' '+plain
+                if any(b in hay for b in blocked): continue
+                if not any(a in hay for a in aliases): continue
+                url=info.get('thumburl') or info.get('url')
+                if not url: continue
+                ext=os.path.splitext(url.split('?')[0])[1].lower()
+                if ext not in ('.jpg','.jpeg','.png','.webp'): continue
+                key=hashlib.md5(url.encode()).hexdigest()[:12]; dest=WORK/f'commons_{key}{ext}'
+                if not dest.exists():
+                    rr=requests.get(url,headers={'User-Agent':'DouyinAIVideoBot/1.0'},timeout=50); rr.raise_for_status(); dest.write_bytes(rr.content)
+                artist=meta.get('Artist',{}).get('value','Unknown')
+                license_name=meta.get('LicenseShortName',{}).get('value','License not stated')
+                license_url=meta.get('LicenseUrl',{}).get('value','')
+                with open(WORK/'asset_attributions.txt','a',encoding='utf-8') as f:
+                    f.write(f"{scene['name']} | {title} | Author: {artist} | License: {license_name} | {license_url} | {info.get('descriptionurl','')}\n")
+                print(f"Matched Wikimedia Commons still for {scene['name']}: {title} [{license_name}]")
+                return dest
+        except Exception as e: print(f"Wikimedia Commons search failed for {scene['name']}: {e}")
+    return None
+
 async def make_tts(text,path):
     import edge_tts
     await edge_tts.Communicate(text,'zh-CN-YunxiNeural',rate='+3%',volume='+0%').save(str(path))
@@ -164,6 +236,8 @@ def main():
         dur=probe_duration(audio_wav); total_audio += dur; wavs.append(audio_wav)
         source=pixabay_video(scene,used)
         still=None if source else pixabay_image(scene)
+        if not source and not still:
+            still=commons_image(scene)
         ass=WORK/f'sub_{i}.ass'; make_ass(ass,lines[i],dur)
         out=WORK/f'scene_{i}.mp4'
         if source:
@@ -192,7 +266,7 @@ def main():
     joined_wav=WORK/'joined_audio.wav'
     run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(audio_list),'-c:a','pcm_s16le',str(joined_wav)])
 
-    final=OUT/f"deepsea_v4_9_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    final=OUT/f"deepsea_v5_0_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
     # Audio timeline is authoritative. Clone the final video frame and pad audio for tiny rounding differences.
     run(['ffmpeg','-y','-i',str(video_only),'-i',str(joined_wav),'-filter_complex',
          '[0:v]tpad=stop_mode=clone:stop_duration=2[v];[1:a]apad[a]',
@@ -210,6 +284,6 @@ def main():
             mixed.replace(final)
         except Exception as e: print('Music skipped:',e)
     print('VIDEO_READY:',final)
-    print('ASSET_POLICY: strict tag validation; tried multiple subject-specific photo queries; neutral fallback is intentional')
+    print('ASSET_POLICY: Pixabay video/photo + Wikimedia Commons still fallback; subject metadata validation; see work/asset_attributions.txt')
 
 if __name__=='__main__': main()
