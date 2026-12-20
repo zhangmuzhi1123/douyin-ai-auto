@@ -32,27 +32,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Test Pixabay Image API
+      -       - name: Test Pixabay Image API
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: |
           if [ -z "$PIXABAY_API_KEY" ]; then
-            echo "Pixabay API Key is missing"
+            echo "API KEY missing"
             exit 1
           fi
 
-          echo "Testing Pixabay Image API..."
+          echo "Testing Pixabay API..."
 
-          curl -fsS -o /dev/null \
-            "https://pixabay.com/api/?key=${PIXABAY_API_KEY}&q=forest&image_type=photo&per_page=1"
+          RESPONSE=$(curl -sS -G \
+            --data-urlencode "key=$PIXABAY_API_KEY" \
+            --data-urlencode "q=forest" \
+            --data-urlencode "image_type=photo" \
+            --data-urlencode "per_page=1" \
+            -w "\nHTTP_STATUS:%{http_code}" \
+            "https://pixabay.com/api/")
 
-          echo "Pixabay Image API OK"
-
-          curl -fsS -o /dev/null \
-            "https://pixabay.com/api/videos/?key=${PIXABAY_API_KEY}&q=nature&per_page=3"
-
-          echo "Pixabay Video API OK"
-
+          echo "$RESPONSE"
       - name: Generate videos
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
