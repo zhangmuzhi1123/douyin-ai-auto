@@ -44,7 +44,8 @@ jobs:
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
-          DOUBAO_MODEL: "Doubao-Seed-2.2-turbo"
+          DOUBAO_MODEL: "doubao-seed-2.2-turbo"
+
           VIDEOS_PER_RUN: "1"
           TTS_VOICE: "zh-CN-YunxiNeural"
 
