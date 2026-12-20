@@ -1,70 +1,42 @@
-name: Douyin AI Daily Video
-
+name: AI Studio Cinematic Videos
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 1 * * *"
-
 permissions:
   contents: read
-
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install FFmpeg
+      - name: Install system tools
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
-
-      - name: Install dependencies
+      - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-
-      - name: Test Pixabay Image API
-        env:
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-        run: |
-          if [ -z "$PIXABAY_API_KEY" ]; then
-            echo "API KEY missing"
-            exit 1
-          fi
-
-          echo "Testing Pixabay API..."
-
-          RESPONSE=$(curl -sS -G \
-            --data-urlencode "key=$PIXABAY_API_KEY" \
-            --data-urlencode "q=forest" \
-            --data-urlencode "image_type=photo" \
-            --data-urlencode "per_page=1" \
-            -w "\nHTTP_STATUS:%{http_code}" \
-            "https://pixabay.com/api/")
-
-          echo "$RESPONSE"
-      - name: Generate videos
+      - name: Generate cinematic video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
-          DOUBAO_MODEL: "doubao-seed-2.2-turbo-261215"
+          DOUBAO_MODEL: "doubao-seed-2-2-turbo-261215"
           VIDEOS_PER_RUN: "1"
           TTS_VOICE: "zh-CN-YunxiNeural"
-        run: |
-          python generate.py
-
-      - name: Upload videos
+        run: python generate.py
+      - name: Upload MP4
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: douyin-ai-videos
-          path: output/
+          name: cinematic-douyin-videos
+          path: output/*.mp4
+          if-no-files-found: warn
           retention-days: 7
