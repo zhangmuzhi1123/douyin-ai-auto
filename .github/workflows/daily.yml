@@ -43,11 +43,11 @@ jobs:
       - name: Generate videos
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: "gemini-flash-latest"
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
+          DOUBAO_MODEL: "Doubao-Seed-2.2-turbo"
           VIDEOS_PER_RUN: "1"
           TTS_VOICE: "zh-CN-YunxiNeural"
+
 
         run: python generate.py
 
