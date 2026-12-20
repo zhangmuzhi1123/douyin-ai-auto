@@ -17,13 +17,13 @@ SCENES = [
  {'name':'鮟鱇鱼','q':'anglerfish deep sea fish underwater','aliases':['anglerfish','angler fish'],'zh':['鮟鱇鱼','鮟鱇'],'line':'鮟鱇鱼头顶的发光诱饵，帮助它在黑暗中等待猎物。'},
  {'name':'皇带鱼','q':'oarfish ribbonfish underwater','aliases':['oarfish','ribbonfish'],'zh':['皇带鱼','带鱼'],'line':'皇带鱼身形细长，像一条银色丝带，在深海中缓缓摆动。'},
  {'name':'海底热液喷口','q':'deep sea hydrothermal vent black smoker','aliases':['hydrothermal vent','black smoker'],'zh':['热液喷口','海底热液'],'line':'海底热液喷口涌出富含矿物质的热流，孕育着独特的生态。'},
- {'name':'深潜器','q':'deep sea ROV underwater submersible','aliases':['rov','submersible','submarine'],'zh':['深潜器','潜水器'],'line':'深潜器的灯光划破黑暗，把镜头带到人类难以抵达的海底。'},
+ {'name':'深潜器','q':'deep sea ROV underwater submersible','aliases':['rov','submersible'],'zh':['深潜器','潜水器'],'line':'深潜器的灯光划破黑暗，把镜头带到人类难以抵达的海底。'},
  {'name':'深海章鱼','q':'deep sea octopus underwater','aliases':['octopus'],'zh':['章鱼'],'line':'深海章鱼依靠灵活的腕足，在岩石和阴影之间悄然移动。'},
  {'name':'深海海参','q':'deep sea sea cucumber underwater','aliases':['sea cucumber'],'zh':['海参'],'line':'深海海参缓慢爬行，清理海底沉积的有机碎屑。'},
- {'name':'深海虾','q':'deep sea shrimp underwater','aliases':['deep sea shrimp','shrimp'],'zh':['深海虾','虾'],'line':'深海虾适应了低温与黑暗，在海底寻找微小的食物。'},
+ {'name':'深海虾','q':'deep sea shrimp underwater','aliases':['deep sea shrimp'],'zh':['深海虾','虾'],'line':'深海虾适应了低温与黑暗，在海底寻找微小的食物。'},
  {'name':'深海鱼群','q':'deep sea fish school underwater dark','aliases':['deep sea fish','lanternfish'],'zh':['深海鱼','鱼群'],'line':'成群的深海鱼在幽暗水域中穿行，形成流动的银色光带。'},
 ]
-BAD = {'person','people','man','woman','human','portrait','face','glasses','bed','bedroom','furniture','beach','shore','coast','landscape','mountain','river','waterfall','lake','forest','sky','sunset','boat','ship','aquarium','coral reef','reef','swimming pool','snorkeling','scuba diver','hotel','house','interior'}
+BAD = {'person','people','man','woman','human','portrait','face','glasses','bed','bedroom','furniture','beach','shore','coast','landscape','mountain','river','waterfall','lake','forest','sky','sunset','boat','ship','aquarium','coral reef','reef','swimming pool','snorkeling','scuba diver','hotel','house','interior','sushi','restaurant','food','cuisine','rice','salmon','nigiri','chef','plate','dining','meal','christmas','santa','holiday','festive','cartoon','cute','toy','gift','military','navy','war','weapon','radar','surveillance','tactical'}
 
 
 def run(cmd):
@@ -61,15 +61,21 @@ def doubao_lines():
                     print(f"Narration topic mismatch for {scene['name']}; using locked line")
                     clean.append(scene['line'])
             return clean
-    except Exception as e: print('Doubao fallback:',e)
+    except Exception as e: print('Doubao fallback (using fixed scene narration; video generation continues):',e)
     return fallback
 
 def tags_match(hit, scene):
+    # Pixabay tags are weak metadata. Be conservative: reject obvious context conflicts
+    # and require the exact subject tag; never accept a generic word like shrimp/submarine.
     tags={x.strip().lower() for x in hit.get('tags','').split(',') if x.strip()}
-    if any(bad in tags for bad in BAD): return False
+    if tags & BAD: return False
     aliases={a.lower() for a in scene['aliases']}
-    # Require a specific subject tag; generic words such as underwater/ocean/deep sea are not enough.
-    return bool(tags & aliases)
+    if not (tags & aliases): return False
+    name=scene['name']
+    if name == '深海虾' and not ({'deep sea shrimp','deep-sea shrimp'} & tags): return False
+    if name == '深潜器' and not ({'rov','submersible'} & tags): return False
+    if name == '深海章鱼' and not ({'deep sea','deep-sea','underwater','marine'} & tags): return False
+    return True
 
 
 def pixabay_video(scene, used):
@@ -144,7 +150,7 @@ def main():
             vf=f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},zoompan=z='min(zoom+0.0008,1.08)':d=1:s={W}x{H}:fps={FPS},ass={ass.as_posix()},fade=t=in:st=0:d=0.18,fade=t=out:st={max(0.1,dur-0.18):.3f}:d=0.18"
             run(['ffmpeg','-y','-loop','1','-i',str(still),'-vf',vf,'-an','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','22','-r',str(FPS),'-pix_fmt','yuv420p',str(out)])
         if not source and not still:
-            print(f"No verified asset for {scene['name']}; using labeled deep-sea fallback instead of unrelated footage")
+            print(f"No verified asset for {scene['name']}; using neutral deep-sea fallback instead of unrelated footage")
             bg=WORK/f'bg_{i}.mp4'; make_fallback(bg,dur,i)
             vf=f"ass={ass.as_posix()},fade=t=in:st=0:d=0.18,fade=t=out:st={max(0.1,dur-0.18):.3f}:d=0.18"
             run(['ffmpeg','-y','-i',str(bg),'-vf',vf,'-an','-t',f'{dur:.6f}','-c:v','libx264','-preset','veryfast','-crf','22','-r',str(FPS),'-pix_fmt','yuv420p','-video_track_timescale','25000',str(out)])
@@ -160,7 +166,7 @@ def main():
     joined_wav=WORK/'joined_audio.wav'
     run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(audio_list),'-c:a','pcm_s16le',str(joined_wav)])
 
-    final=OUT/f"deepsea_v4_7_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+    final=OUT/f"deepsea_v4_8_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
     # Audio timeline is authoritative. Clone the final video frame and pad audio for tiny rounding differences.
     run(['ffmpeg','-y','-i',str(video_only),'-i',str(joined_wav),'-filter_complex',
          '[0:v]tpad=stop_mode=clone:stop_duration=2[v];[1:a]apad[a]',
@@ -178,5 +184,6 @@ def main():
             mixed.replace(final)
         except Exception as e: print('Music skipped:',e)
     print('VIDEO_READY:',final)
+    print('ASSET_POLICY: rejected weak or conflicting Pixabay tags; neutral fallback is intentional')
 
 if __name__=='__main__': main()
