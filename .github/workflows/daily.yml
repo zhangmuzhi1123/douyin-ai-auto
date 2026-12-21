@@ -1,4 +1,4 @@
-name: Douyin AI Auto Video V6.6
+name: Douyin AI Auto Video V6.7
 
 on:
   workflow_dispatch:
@@ -32,12 +32,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate V6.6 video
+      - name: Generate V6.7 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
           DOUBAO_MODEL: ${{ vars.DOUBAO_MODEL }}
           DOUBAO_BASE_URL: ${{ vars.DOUBAO_BASE_URL }}
+          SEEDREAM_MODEL: ${{ vars.SEEDREAM_MODEL }}
           VIDEOS_PER_RUN: "1"
           VIDEO_SECONDS: "45"
           SCENE_COUNT: "7"
