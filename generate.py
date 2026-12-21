@@ -276,7 +276,7 @@ def make_video(topic,script,stamp):
                         make_image_clip(img,clip,seg); attribution.append(f"Pixabay image: {h.get('pageURL','')}")
                 else: found=[]
         if not found:
-            cm=commons_search(query,required)
+            cm=commons_search(query,required) if query and required else None
             if cm and cm.get("title") in used_assets: cm=None
             if cm and cm.get("url"):
                 used_assets.add(cm["title"])
