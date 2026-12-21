@@ -1,50 +1,56 @@
-name: Douyin AI Video V4
+name: Douyin AI Auto Video V6
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 1 * * *'
+    - cron: "0 1 * * *"
 
 permissions:
   contents: read
 
 jobs:
-  generate-video:
+  generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: Install FFmpeg and Chinese fonts
+      - name: Install FFmpeg and CJK fonts
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
-          fc-cache -f -v
 
-      - name: Install Python dependencies
+      - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate V4 video
+      - name: Generate V6 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
-          MUSIC_URL: ${{ secrets.MUSIC_URL }}
-        run: |
-          python generate.py
+          DOUBAO_MODEL: ${{ vars.DOUBAO_MODEL }}
+          DOUBAO_BASE_URL: ${{ vars.DOUBAO_BASE_URL }}
+          VIDEOS_PER_RUN: "1"
+          VIDEO_SECONDS: "45"
+          SCENE_COUNT: "7"
+          TTS_VOICE: "zh-CN-YunxiNeural"
+        run: python generate.py
 
-      - name: Upload video
+      - name: Upload generated files
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: douyin-ai-video-v4
-          path: output/*.mp4
-          if-no-files-found: error
-          retention-days: 7
+          name: douyin-ai-v6-output
+          path: |
+            output/*
+            work/job_*/asset_attributions.txt
+          if-no-files-found: warn
+          retention-days: 14
