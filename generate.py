@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.4
+# Douyin AI Auto Video V6.5
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, hashlib, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -32,7 +32,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.4] {msg}", flush=True)
+def log(msg): print(f"[V6.5] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -209,7 +209,10 @@ SCENE_RULES = [
     (("土星",), "Saturn planet in space", [["saturn"]]),
     (("火星",), "Mars rover on planet surface", [["mars"]]),
     (("金字塔",), "Giza pyramids Egypt", [["pyramid"]]),
-    (("神庙","寺庙"), "ancient stone temple ruins", [["temple"]]),
+    (("神庙","寺庙","石墙","石柱","古老建筑","古代建筑"), "ancient stone temple stone architecture ruins", [["temple","stone","ruins"]]),
+    (("道路","古道","墓葬","陵墓","石棺"), "ancient archaeological stone road tomb excavation", [["archaeolog","ancient","ruins"]]),
+    (("测绘","遥感","航拍","植被覆盖","遗迹轮廓"), "archaeological ruins aerial survey lidar landscape", [["archaeolog","ruins","aerial"]]),
+    (("地层","陶器","文物","出土"), "archaeological excavation artifacts pottery dig site", [["archaeolog","excavat","artifact"]]),
     (("罗马","斗兽场"), "ancient Roman ruins colosseum", [["roman"]]),
     (("玛雅",), "Mayan ancient temple ruins", [["mayan"]]),
     (("佩特拉",), "Petra ancient city Jordan", [["petra"]]),
@@ -234,7 +237,7 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V6.4 semantic scene plan: {n} narration segments")
+    log(f"V6.5 semantic scene plan: {n} narration segments")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
@@ -244,7 +247,6 @@ def make_video(topic,script,stamp):
         else:
             log(f"Scene {i+1}/{n}: no verified visual subject; use topic card | narration={segment[:34]}")
             found=[]
-        found=pixabay_search(query,required,used_assets)
         clip=job/f"scene_{i:02}.mp4"
         if found:
             kind,h=found[0]
@@ -309,7 +311,7 @@ def make_video(topic,script,stamp):
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.4: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.5: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
