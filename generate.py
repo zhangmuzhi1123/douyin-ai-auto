@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.2
+# Douyin AI Auto Video V6.3
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
-import os, re, json, time, random, subprocess, urllib.parse, urllib.request, urllib.error
+import os, re, json, time, random, hashlib, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 
@@ -26,13 +26,13 @@ TOPICS = [
  {"topic":"远古文明遗迹","terms":["ancient Egyptian temple","pyramids Giza","ancient Roman ruins","Mayan temple","Petra ancient city","archaeological excavation"],"must":[["egypt","pyramid"],["pyramid"],["roman"],["mayan"],["petra"],["archaeolog","excavat"]]},
  {"topic":"野生动物奇观","terms":["snow leopard wild","elephant herd savanna","humpback whale underwater","penguin colony","tiger in forest","sea turtle underwater"],"must":[["leopard"],["elephant"],["whale"],["penguin"],["tiger"],["turtle"]]}
 ]
-NEGATIVE = {"market","wet-market","seafood","sushi","restaurant","food","menu","oil platform","drilling rig","industrial plant","christmas","cartoon","illustration","clipart","logo","poster","toy","aquarium tunnel"}
+NEGATIVE = {"market","wet-market","seafood","sushi","restaurant","food","menu","oil platform","drilling rig","industrial plant","christmas","cartoon","illustration","clipart","logo","poster","toy","aquarium tunnel","3d model","3d render","cgi","computer generated","simulation","diagram","educational model","low poly","game asset","architectural visualization"}
 FALLBACKS = {
  "深海发光生物":"在漆黑的深海里，有些生命不需要阳光，也能点亮自己的身体。它们发出的光并不是装饰，而是一种生存语言：有的用来吸引猎物，有的用来迷惑天敌，还有的借此寻找同伴。科学家发现，深海发光现象远比想象中普遍。越往深处，阳光越稀薄，黑暗却并不意味着寂静。那些微弱的蓝绿色光点，正在组成一套我们仍未完全读懂的密码。下一次看到深海照片时，不妨想一想：黑暗之中，究竟还有多少生命正在发光？",
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.2] {msg}", flush=True)
+def log(msg): print(f"[V6.3] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -96,8 +96,10 @@ def make_story(topic):
 def tags_ok(tags, required):
     raw=str(tags).lower().replace("_"," ").replace("-"," ")
     compact=" ".join(re.findall(r"[a-z0-9]+",raw))
-    if any(bad in raw for bad in NEGATIVE): return False
-    return all(any(term in compact for term in group) for group in required)
+    padded=" "+compact+" "
+    # Reject common synthetic/irrelevant asset labels before accepting metadata matches.
+    if any((" "+bad+" ") in padded for bad in NEGATIVE): return False
+    return all(any(term.lower() in compact for term in group) for group in required)
 def pixabay_search(query, required, used_assets):
     if not PIXABAY_KEY: return []
     params={"key":PIXABAY_KEY,"q":query,"per_page":30,"safesearch":"true"}
@@ -144,20 +146,26 @@ def download(url,path):
 def srt_time(sec):
     ms=int(round(sec*1000)); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
     return f"{h:02}:{m:02}:{s:02},{ms:03}"
+def ass_time(sec):
+    cs=max(0,int(round(sec*100))); h,cs=divmod(cs,360000); m,cs=divmod(cs,6000); s,cs=divmod(cs,100)
+    return f"{h}:{m:02}:{s:02}.{cs:02}"
 def split_subtitles(text,duration,path):
-    # split long sentences into readable chunks
+    # ASS subtitles use an explicit bottom-center anchor and safe margins.
     chunks=[]
     for sentence in re.split(r"(?<=[。！？；])",text):
         sentence=sentence.strip()
-        while len(sentence)>18:
-            chunks.append(sentence[:18]); sentence=sentence[18:]
+        while len(sentence)>14:
+            chunks.append(sentence[:14]); sentence=sentence[14:]
         if sentence: chunks.append(sentence)
     if not chunks: chunks=[text]
     weights=[max(5,len(x)) for x in chunks]; total=sum(weights); cur=0
-    with open(path,"w",encoding="utf-8") as f:
-        for i,(chunk,w) in enumerate(zip(chunks,weights),1):
+    with open(path,"w",encoding="utf-8-sig") as f:
+        f.write("[Script Info]\\nScriptType: v4.00+\\nPlayResX: 1080\\nPlayResY: 1920\\nWrapStyle: 2\\nScaledBorderAndShadow: yes\\n\\n")
+        f.write("[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\n")
+        f.write("Style: Default,Noto Sans CJK SC,48,&H00FFFFFF,&H000000FF,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,3,1,2,90,90,270,1\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\n")
+        for chunk,w in zip(chunks,weights):
             a=duration*cur/total; cur+=w; b=duration*cur/total
-            f.write(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{chunk}\n\n")
+            f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{{\\\\an2}}{chunk}\\n")
 def make_image_clip(img,out,duration):
     frames=max(1,int(duration*FPS))
     vf=f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},zoompan=z='min(zoom+0.0005,1.12)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS},format=yuv420p"
@@ -186,7 +194,7 @@ def make_video(topic,script,stamp):
                 raw=job/f"raw_{i:02}.mp4"
                 if url and download(url,raw):
                     # normalize and trim each video scene to avoid concat timestamp issues
-                    run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{seg:.3f}","-vf",f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
+                    run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{seg:.3f}","-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
                     attribution.append(f"Pixabay video: {h.get('pageURL','')}")
                 else: found=[]
             if found and kind=="images":
@@ -217,14 +225,13 @@ def make_video(topic,script,stamp):
     concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips),encoding="utf-8")
     silent=job/"silent.mp4"
     run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-an",str(silent)])
-    srt=job/"subtitles.srt"; split_subtitles(script,duration,srt)
+    srt=job/"subtitles.ass"; split_subtitles(script,duration,srt)
     out=OUT/f"douyin_v6_{stamp}.mp4"
     # Audio is the master clock. -shortest prevents silent tails; -t matches narration.
-    style="FontName=Noto Sans CJK SC,FontSize=26,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=230"
-    vf=f"subtitles={srt.as_posix()}:force_style='{style}'"
+    vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.2: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.3: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
