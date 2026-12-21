@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.6
+# Douyin AI Auto Video V6.7
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
-import os, re, json, time, random, hashlib, subprocess, urllib.parse, urllib.request, urllib.error
+import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +14,8 @@ PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 DOUBAO_KEY = os.getenv("DOUBAO_API_KEY", "").strip()
 DOUBAO_MODEL = (os.getenv("DOUBAO_MODEL") or "doubao-seed-2-2-turbo-261215").strip()
 DOUBAO_URL = (os.getenv("DOUBAO_BASE_URL") or "https://ark.cn-beijing.volces.com/api/v3/chat/completions").strip()
+SEEDREAM_MODEL = (os.getenv("SEEDREAM_MODEL") or "doubao-seedream-5-5-261028").strip()
+SEEDREAM_URL = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
 VOICE = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
 VIDEO_SECONDS = int(os.getenv("VIDEO_SECONDS", "45"))
 SCENE_COUNT = int(os.getenv("SCENE_COUNT", "7"))
@@ -32,7 +34,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.6] {msg}", flush=True)
+def log(msg): print(f"[V6.7] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -104,6 +106,65 @@ def make_story(topic):
         if attempt==0: time.sleep(3)
     log("Doubao unavailable; using curated fallback narration")
     return fallback
+def generate_seedream_image(topic, segment, path):
+    """Generate one portrait documentary still with the shared Ark API key."""
+    if not DOUBAO_KEY:
+        log("DOUBAO_API_KEY missing; skip Seedream")
+        return False
+    prompt = (
+        "制作一张高质量、真实摄影质感的自然科学纪录片画面。"
+        "竖屏9:16构图，主体明确，环境细节丰富，真实自然光与电影级光影，"
+        "专业纪录片摄影，画面具有空间纵深和真实材质。"
+        "必须准确表现旁白描述的主体和场景，不要拼贴，不要分格，不要海报，"
+        "不要文字、字幕、标志、水印、边框，不要卡通、插画或明显CG塑料质感。"
+        f"视频主题：{topic}。本镜头旁白内容：{segment}。"
+        "请选取最能代表这段旁白的单一瞬间，避免添加旁白没有提到的具体物种、建筑或事件。"
+    )
+    payload = {
+        "model": SEEDREAM_MODEL,
+        "prompt": prompt,
+        "size": "2K",
+        "response_format": "url",
+        "output_format": "png",
+        "stream": False,
+        "watermark": False
+    }
+    for attempt in range(2):
+        try:
+            log(f"Seedream request {attempt+1}/2 model={SEEDREAM_MODEL}")
+            data = post_json(SEEDREAM_URL, payload, {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + DOUBAO_KEY
+            }, timeout=180)
+            items = data.get("data") or []
+            if not items:
+                raise ValueError("Seedream response has no data")
+            item = items[0]
+            image_url = item.get("url")
+            b64 = item.get("b64_json")
+            if image_url:
+                if not download(image_url, path):
+                    raise RuntimeError("Seedream image URL download failed")
+            elif b64:
+                Path(path).write_bytes(base64.b64decode(b64))
+            else:
+                raise ValueError("Seedream response has neither url nor b64_json")
+            if not Path(path).exists() or Path(path).stat().st_size < 10000:
+                raise RuntimeError("Seedream image file is missing or too small")
+            log(f"Seedream image saved: {Path(path).stat().st_size} bytes")
+            return True
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")[:500]
+            log(f"Seedream HTTP {e.code}: {body}")
+            if e.code in (400, 401, 403, 404):
+                break
+        except Exception as e:
+            log(f"Seedream {type(e).__name__}: {e}")
+        if attempt == 0:
+            time.sleep(4)
+    log("Seedream unavailable; falling back to stock/Commons assets")
+    return False
+
 def tags_ok(tags, required):
     raw=str(tags).lower().replace("_"," ").replace("-"," ")
     compact=" ".join(re.findall(r"[a-z0-9]+",raw))
@@ -251,18 +312,26 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V6.6 semantic scene plan: {n} narration segments")
+    log(f"V6.7 AI-first semantic scene plan: {n} narration segments")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
-        if query:
-            log(f"Scene {i+1}/{n}: {query} | narration={segment[:34]}")
-            found=pixabay_search(query,required,used_assets)
-        else:
-            log(f"Scene {i+1}/{n}: no verified visual subject; use topic card | narration={segment[:34]}")
-            found=[]
+        log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
-        if found:
+        ai_image=job/f"seedream_{i:02}.png"
+        generated=generate_seedream_image(topic,segment,ai_image)
+        found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
+        if generated:
+            digest=asset_digest(ai_image)
+            if digest in used_hashes:
+                log("Duplicate Seedream image bytes detected; retrying via stock fallback")
+                generated=False
+                found=pixabay_search(query,required,used_assets) if query and required else []
+            else:
+                used_hashes.add(digest)
+                make_image_clip(ai_image,clip,seg)
+                attribution.append(f"Volcengine Seedream image: {SEEDREAM_MODEL}")
+        if found and not generated:
             kind,h=found[0]
             used_assets.add(str(h.get("id") or h.get("pageURL") or ""))
             if kind=="videos":
@@ -291,7 +360,7 @@ def make_video(topic,script,stamp):
                         used_hashes.add(digest)
                         make_image_clip(img,clip,seg); attribution.append(f"Pixabay image: {h.get('pageURL','')}")
                 else: found=[]
-        if not found:
+        if not found and not generated:
             cm=commons_search(query,required) if query and required else None
             if cm and cm.get("title") in used_assets: cm=None
             if cm and cm.get("url"):
@@ -325,7 +394,7 @@ def make_video(topic,script,stamp):
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.6: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.7: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
