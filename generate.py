@@ -143,6 +143,11 @@ def download(url,path):
         if len(data)<5000: return False
         Path(path).write_bytes(data); return True
     except Exception as e: log(f"download failed: {e}"); return False
+def asset_digest(path):
+    h=hashlib.sha256()
+    with open(path,"rb") as f:
+        for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
+    return h.hexdigest()
 def srt_time(sec):
     ms=int(round(sec*1000)); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
     return f"{h:02}:{m:02}:{s:02},{ms:03}"
@@ -180,7 +185,7 @@ def make_video(topic,script,stamp):
     cfg=next(x for x in TOPICS if x["topic"]==topic)
     # Use each curated scene at most once
     n=max(1,min(SCENE_COUNT,len(cfg["terms"]),8)); seg=duration/n
-    clips=[]; attribution=[]; used_assets=set()
+    clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i in range(n):
         j=i; query=cfg["terms"][j]; required=cfg["must"][j]
         log(f"Scene {i+1}/{n}: {query}")
@@ -193,15 +198,27 @@ def make_video(topic,script,stamp):
                 url=(h.get("videos",{}).get("medium") or h.get("videos",{}).get("small") or {}).get("url")
                 raw=job/f"raw_{i:02}.mp4"
                 if url and download(url,raw):
-                    # normalize and trim each video scene to avoid concat timestamp issues
-                    run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{seg:.3f}","-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
-                    attribution.append(f"Pixabay video: {h.get('pageURL','')}")
+                    digest=asset_digest(raw)
+                    if digest in used_hashes:
+                        log("Duplicate video bytes detected; rejecting asset")
+                        found=[]
+                    else:
+                        used_hashes.add(digest)
+                        # Slight overscan removes thin letterbox bars embedded in stock footage.
+                        run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{seg:.3f}","-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
+                        attribution.append(f"Pixabay video: {h.get('pageURL','')}")
                 else: found=[]
             if found and kind=="images":
                 url=h.get("largeImageURL") or h.get("webformatURL")
                 img=job/f"scene_{i:02}.jpg"
                 if url and download(url,img):
-                    make_image_clip(img,clip,seg); attribution.append(f"Pixabay image: {h.get('pageURL','')}")
+                    digest=asset_digest(img)
+                    if digest in used_hashes:
+                        log("Duplicate image bytes detected; rejecting asset")
+                        found=[]
+                    else:
+                        used_hashes.add(digest)
+                        make_image_clip(img,clip,seg); attribution.append(f"Pixabay image: {h.get('pageURL','')}")
                 else: found=[]
         if not found:
             cm=commons_search(query,required)
@@ -210,8 +227,14 @@ def make_video(topic,script,stamp):
                 used_assets.add(cm["title"])
                 img=job/f"commons_{i:02}.jpg"
                 if download(cm["url"],img):
-                    make_image_clip(img,clip,seg)
-                    attribution.append(f"Wikimedia Commons: {cm['title']} | {cm['artist']} | {cm['license']} | {cm['source']}")
+                    digest=asset_digest(img)
+                    if digest in used_hashes:
+                        log("Duplicate Commons image bytes detected; rejecting asset")
+                        cm=None
+                    else:
+                        used_hashes.add(digest)
+                        make_image_clip(img,clip,seg)
+                        attribution.append(f"Wikimedia Commons: {cm['title']} | {cm['artist']} | {cm['license']} | {cm['source']}")
                 else: cm=None
             if not cm:
                 # Never substitute unrelated footage. Use a clean designed topic card.
