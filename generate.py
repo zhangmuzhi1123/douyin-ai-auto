@@ -314,6 +314,7 @@ def make_video(topic,script,stamp):
     return out
 def make_card(topic,query,path):
     # Pillow is installed as an explicit dependency.
+    query = str(query or "本段以旁白内容为主")
     from PIL import Image, ImageDraw, ImageFont
     im=Image.new("RGB",(W,H),(8,18,32)); d=ImageDraw.Draw(im)
     fontpath="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
