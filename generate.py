@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.0
+# Douyin AI Auto Video V6.1
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -90,7 +90,7 @@ def tags_ok(tags, required):
     compact=" ".join(re.findall(r"[a-z0-9]+",raw))
     if any(bad in raw for bad in NEGATIVE): return False
     return all(any(term in compact for term in group) for group in required)
-def pixabay_search(query, required):
+def pixabay_search(query, required, used_assets):
     if not PIXABAY_KEY: return []
     params={"key":PIXABAY_KEY,"q":query,"per_page":30,"safesearch":"true"}
     for kind in ("videos","images"):
@@ -103,7 +103,7 @@ def pixabay_search(query, required):
             good=[]
             for h in hits:
                 tags=h.get("tags","")
-                if tags_ok(tags,required): good.append((kind,h))
+                if str(h.get("id") or h.get("pageURL") or "") not in used_assets and tags_ok(tags,required): good.append((kind,h))
             if good: return good
         except Exception as e: log(f"Pixabay {kind} search error: {e}")
     return []
@@ -162,16 +162,17 @@ def make_video(topic,script,stamp):
     if duration<8: raise RuntimeError(f"TTS audio too short: {duration}")
     log(f"Audio duration {duration:.2f}s")
     cfg=next(x for x in TOPICS if x["topic"]==topic)
-    # 6 curated scenes, cycle if configured count is higher
-    n=max(4,min(SCENE_COUNT,8)); seg=duration/n
-    clips=[]; attribution=[]
+    # Use each curated scene at most once
+    n=max(1,min(SCENE_COUNT,len(cfg["terms"]),8)); seg=duration/n
+    clips=[]; attribution=[]; used_assets=set()
     for i in range(n):
-        j=i%len(cfg["terms"]); query=cfg["terms"][j]; required=cfg["must"][j]
+        j=i; query=cfg["terms"][j]; required=cfg["must"][j]
         log(f"Scene {i+1}/{n}: {query}")
-        found=pixabay_search(query,required)
+        found=pixabay_search(query,required,used_assets)
         clip=job/f"scene_{i:02}.mp4"
         if found:
             kind,h=found[0]
+            used_assets.add(str(h.get("id") or h.get("pageURL") or ""))
             if kind=="videos":
                 url=(h.get("videos",{}).get("medium") or h.get("videos",{}).get("small") or {}).get("url")
                 raw=job/f"raw_{i:02}.mp4"
@@ -188,7 +189,9 @@ def make_video(topic,script,stamp):
                 else: found=[]
         if not found:
             cm=commons_search(query,required)
+            if cm and cm.get("title") in used_assets: cm=None
             if cm and cm.get("url"):
+                used_assets.add(cm["title"])
                 img=job/f"commons_{i:02}.jpg"
                 if download(cm["url"],img):
                     make_image_clip(img,clip,seg)
@@ -209,11 +212,11 @@ def make_video(topic,script,stamp):
     srt=job/"subtitles.srt"; split_subtitles(script,duration,srt)
     out=OUT/f"douyin_v6_{stamp}.mp4"
     # Audio is the master clock. -shortest prevents silent tails; -t matches narration.
-    style="FontName=Noto Sans CJK SC,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=180"
+    style="FontName=Noto Sans CJK SC,FontSize=26,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=230"
     vf=f"subtitles={srt.as_posix()}:force_style='{style}'"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.1: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
