@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.1
+# Douyin AI Auto Video V6.2
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -32,7 +32,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.0] {msg}", flush=True)
+def log(msg): print(f"[V6.2] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -55,26 +55,34 @@ def make_story(topic):
     if not DOUBAO_KEY:
         log("DOUBAO_API_KEY missing; use curated fallback narration")
         return fallback
-    # Small single-purpose request; no asset keyword generation by the model.
-    prompt=("你是中文科普纪录片编剧。只写一段约220-300个汉字的口播旁白。"
-            "开头有吸引力，中间有清晰知识点和递进，结尾留一个思考。"
-            "不得编造具体研究结论、年份、数字或未证实的奇闻。"
-            "只返回JSON：{\"script\":\"...\"}。主题："+topic)
+    # Plain text avoids JSON truncation and quoting failures in narration.
+    prompt=("你是中文科普纪录片编剧。只输出一段约220至300个汉字的中文口播旁白，"
+            "不要JSON、标题、Markdown或解释。开头有吸引力，中间有清晰知识点，结尾留一个思考。"
+            "不得编造具体研究结论、年份、数字或未证实的奇闻。主题："+topic)
     payload={"model":DOUBAO_MODEL,"messages":[
         {"role":"system","content":"你擅长严谨、易懂、有画面感的中文纪录片旁白。"},
         {"role":"user","content":prompt}],
-        "temperature":0.75,"max_tokens":700}
+        "temperature":0.7,"max_tokens":2000}
     for attempt in range(2):
         started=time.time()
         try:
             log(f"Doubao request {attempt+1}/2 model={DOUBAO_MODEL}")
             data=post_json(DOUBAO_URL,payload,{"Content-Type":"application/json","Authorization":"Bearer "+DOUBAO_KEY},timeout=85)
-            content=data["choices"][0]["message"]["content"]
-            if isinstance(content,list): content="".join(str(v.get("text","")) for v in content)
-            m=re.search(r"\{.*\}",content,re.S)
-            obj=json.loads(m.group(0) if m else content)
-            script=clean_script(obj.get("script"))
-            if len(script)<100: raise ValueError("model narration too short")
+            choice=data["choices"][0]
+            content=choice["message"].get("content") or ""
+            if isinstance(content,list):
+                content="".join(str(v.get("text","")) for v in content if isinstance(v,dict))
+            if not isinstance(content,str): raise ValueError("unexpected narration content type")
+            content=content.strip()
+            if content.startswith("```"):
+                content=re.sub(r"^```[^\n]*\n?|\n?```$","",content).strip()
+            # Tolerate legacy JSON responses, but never use reasoning_content as narration.
+            if content.startswith("{"):
+                obj=json.loads(content)
+                content=obj.get("script","")
+            script=clean_script(content)
+            if len(script)<100 or not re.search(r"[\u4e00-\u9fff]",script):
+                raise ValueError("model narration missing or too short; finish_reason="+str(choice.get("finish_reason")))
             log(f"Doubao success in {time.time()-started:.1f}s; chars={len(script)}")
             return script
         except urllib.error.HTTPError as e:
@@ -216,7 +224,7 @@ def make_video(topic,script,stamp):
     vf=f"subtitles={srt.as_posix()}:force_style='{style}'"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.1: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.2: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
