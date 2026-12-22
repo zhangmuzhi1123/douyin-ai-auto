@@ -1,9 +1,14 @@
-name: AI Manhua V11 B
+name: AI Manhua V11.1 B
 on:
   workflow_dispatch:
     inputs:
       episode:
         description: 凡尘仙骨试播集
+        type: choice
+        options: ['1', '2', '3']
+        default: '1'
+      cast_version:
+        description: 角色档案编号（沿用同一编号复用正脸，重选人物时换编号）
         type: choice
         options: ['1', '2', '3']
         default: '1'
@@ -39,8 +44,14 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-noto-cjk
           python -m pip install edge-tts==7.2.3 Pillow==11.3.0
       - run: python -m unittest test_v11
+      - name: Reuse Lin and Shen portraits
+        uses: actions/cache@v4
+        with:
+          path: .cast-v111
+          key: cast-v111-${{ inputs.cast_version }}
       - name: Render one episode
         env:
+          CAST_VERSION: ${{ inputs.cast_version }}
           EP: ${{ inputs.episode }}
           PAID: ${{ inputs.paid }}
           RECOVER_TASK: ${{ inputs.recover_task }}
@@ -52,13 +63,20 @@ jobs:
           VIDEO_MAX_FEN: ${{ vars.V11_VIDEO_MAX_FEN }}
           OTHER_MAX_FEN: ${{ vars.V11_OTHER_MAX_FEN }}
         run: python -u anime_v11.py "$EP"
+      - name: Downloadable episode only
+        uses: actions/upload-artifact@v4
+        with:
+          name: EP${{ inputs.episode }}-V11.1-${{ github.run_attempt }}
+          path: output/v11-*/EP*.mp4
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: manhua-v11-ep${{ inputs.episode }}-${{ github.run_attempt }}
+          name: materials-v111-ep${{ inputs.episode }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
-            output/v11-*/EP*.mp4
             output/v11-*/*.txt
             output/v11-*/*.srt
             output/v11-*/*.json
