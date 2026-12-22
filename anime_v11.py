@@ -143,6 +143,22 @@ def trim_voice(source, target):
         out.writeframes(raw[2*start:2*end])
     return (end-start)/rate
 
+class RejectedPanel(Exception):
+    pass
+
+
+def intertitle(ep, i):
+    # Use only fixed, authored chapter text. No rejected pixels or prompts.
+    heading = ('雨夜重生 玉印初醒 命纹再现','旧事重提 令牌藏魂 镜中之人','真假林辰 影中破绽 禁地千魂')[ep-1].split()[i//5]
+    font = '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc'
+    vf = ('drawbox=x=66:y=88:w=588:h=1104:color=0xC2A46F@0.65:t=2,'
+          'drawbox=x=350:y=216:w=20:h=20:color=0xBA4A38:t=fill,'
+          f'drawtext=fontfile={font}:text=凡尘仙骨:fontsize=34:fontcolor=0xC2A46F:x=(w-tw)/2:y=284')
+    for n,char in enumerate(heading):
+        vf += f',drawtext=fontfile={font}:text={char}:fontsize=102:fontcolor=0xF5EACF:x=(w-tw)/2:y={381+n*132}'
+    ff('-f','lavfi','-i','color=c=0x102D37:s=720x1280','-vf',vf,'-frames:v','1',f'{i}.png')
+
+
 class FreeImages:
     """Only Cloudflare Free and on-runner inference. Never route to Ark."""
     def __init__(self):
@@ -163,18 +179,18 @@ class FreeImages:
                 # Only provider-generated diagnostic labels may be logged.
                 detail = str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__
                 if 'category=content' in detail:
-                    raise
+                    raise RejectedPanel from None
                 print(f'::warning::{detail}. Using local SD for remaining panels.',flush=True)
                 self.remote = False
         if self.pipe is None:
             self.pipe = local_pipeline()
         import torch
         with torch.inference_mode():
-            result = self.pipe('anime illustration, Chinese fantasy comic, '+prompt,
-                height=640,width=384,num_inference_steps=5,guidance_scale=1.0,
+            result = self.pipe('detailed anime key visual of '+prompt.split('Chinese xianxia')[0]+' Chinese fantasy, blue rain, dramatic lighting, fine lineart',
+                height=576,width=384,num_inference_steps=4,guidance_scale=1.0,
                 generator=torch.Generator(device='cpu').manual_seed(seed))
         if result.nsfw_content_detected and result.nsfw_content_detected[0]:
-            raise RuntimeError('Panel rejected by local image filter')
+            raise RejectedPanel
         result.images[0].save(path,format='PNG')
         self.sources[path.name] = 'local-sd15-lcm'
 
@@ -306,7 +322,12 @@ def main(ep,offline):
             ff('-f','lavfi','-i',f'sine=frequency={300+i*20}:duration=0.6',f'{i}.mp3')
         else:
             key,prompt,seed = plan[i]
-            still(i,prompt,seed,key,cache,images)
+            try:
+                still(i,prompt,seed,key,cache,images)
+            except RejectedPanel:
+                print(f'::warning::Shot {i+1} filtered. Using chapter card, review required.',flush=True)
+                intertitle(ep,i)
+                images.sources[f'{i}.png'] = 'review-card' 
             print('Image source:',images.sources[f'{i}.png'],flush=True)
             Path('sources.json').write_text(json.dumps(images.sources,indent=2))
             for attempt in range(2):
@@ -347,7 +368,8 @@ def main(ep,offline):
         raise ValueError('Timeline mismatch')
     print(f'V{VERSION} {pos/25:.2f}s, {len(files)} shots, free-only')
     Path('result.json').write_text(json.dumps(dict(version=VERSION,episode=ep,seconds=pos/25,
-        offline=offline,video_intro=False,shots=len(files))))
+        offline=offline,video_intro=False,shots=len(files),
+        review_shots=[n+1 for n in range(len(files)) if images.sources.get(f"{n}.png")=="review-card"])))
     Path('check.mp4').replace(f'EP{ep}.mp4')
 
 if __name__=='__main__':
