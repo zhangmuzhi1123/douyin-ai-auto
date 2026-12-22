@@ -119,3 +119,14 @@ class FreeRouteTests(unittest.TestCase):
             images.render('rain',a.Path('a.png'),42)
             load.assert_not_called()
             self.assertEqual(images.sources['a.png'],'cloudflare-flux')
+
+    def test_filtered_pixels_discarded(self):
+        import sys
+        from unittest.mock import MagicMock
+        images=a.FreeImages()
+        images.remote=False
+        images.pipe=MagicMock()
+        images.pipe.return_value.nsfw_content_detected=[True]
+        with patch.dict(sys.modules,{'torch':MagicMock()}),self.assertRaises(a.RejectedPanel):
+            images.render('rain',a.Path('a.png'),42)
+        images.pipe.return_value.images[0].save.assert_not_called()
