@@ -26,7 +26,7 @@ STYLE = (
 HERO = (
     "MAIN CHARACTER LIN CHEN: a 22-year-old Chinese male cultivator, youthful "
     "sharp oval face, straight black eyebrows, calm dark eyes, long black hair "
-    "tied half-up with a simple dark jade hair clasp, a small faint scar below "
+    "tied half-up with a simple dark jade hair clasp, a subtle mark below "
     "the left eye, wearing the same plain midnight-blue robe with silver cloud "
     "trim. Keep his face, hairstyle, robe and age identical in every scene. "
 )
@@ -38,28 +38,28 @@ VILLAIN = (
 SCENES = [
     {"who":"旁白","voice":"zh-CN-XiaoxiaoNeural",
      "line":"暴雨之夜，青云城外，一名本该死去的少年突然睁开了眼。他叫林辰。三年前，他曾是青云宗最耀眼的天才，如今却成了人人唾弃的废人。",
-     "visual":STYLE+HERO+"Wide establishing shot of an ancient Chinese mountain city at night in heavy rain, the young man lying on wet stone steps outside an old ruined shrine, lightning in distant clouds, cinematic wide shot."},
+     "visual":STYLE+HERO+"Wide establishing shot of an ancient Chinese mountain city at night in gentle rain, the adult hero seated on broad stone steps outside an old shrine, lanterns glowing through mist, distant mountain clouds, cinematic wide shot."},
     {"who":"林辰","voice":"zh-CN-YunxiNeural",
      "line":"这里是……青云城？我不是已经死在诛仙台了吗？等等，这只手……竟然没有断！难道，我真的回到了十六岁那年？",
-     "visual":STYLE+HERO+"Close-up of the same young man abruptly waking on rain-soaked stone, raising his intact hand in disbelief, rain drops on his face, intense emotional eyes, dramatic close-up."},
+     "visual":STYLE+HERO+"Close-up of the same adult hero opening his eyes on rain-soaked stone steps, looking thoughtfully at his open palm, raindrops catching lantern light, expressive eyes, dramatic close-up."},
     {"who":"旁白","voice":"zh-CN-XiaoxiaoNeural",
      "line":"前世，他被最信任的师兄夺走灵骨，又被未婚妻亲手推下诛仙台。临死前，他才知道，自己守护多年的宗门，早已把他当成一件可以随时丢弃的工具。",
-     "visual":STYLE+HERO+"Memory-like dramatic flashback, the same young man in midnight-blue robe standing alone on a high stone execution platform above clouds, distant shadowy figures watching, cold moonlight, tragic atmosphere."},
+     "visual":STYLE+HERO+"Dreamlike memory scene, the same adult hero in midnight-blue robe standing on a high stone terrace above soft clouds, distant robed figures in the background, moonlit sky, reflective and solemn atmosphere."},
     {"who":"林辰","voice":"zh-CN-YunxiNeural",
      "line":"既然老天让我重活一次，这一世，我不会再相信任何人。欠我的灵骨，我会亲手拿回来。那些背叛过我的人，一个也别想逃。",
-     "visual":STYLE+HERO+"Medium close-up of the same young man slowly standing in rain, clenching a fist, blue spiritual light beginning to glow around his fingers, determined expression, low-angle cinematic shot."},
+     "visual":STYLE+HERO+"Medium close-up of the same adult hero standing in gentle rain, one hand relaxed at his side as soft blue spiritual light glows around his fingers, focused expression, low-angle cinematic shot."},
     {"who":"反派","voice":"zh-CN-YunyangNeural",
      "line":"哟，这不是林辰吗？一个连灵气都聚不起来的废物，也敢占着宗门的修炼资源？把令牌交出来，今天我还能让你少受点苦。",
-     "visual":STYLE+HERO+VILLAIN+"The same hero faces the same villain at the entrance of an ancient shrine, villain pointing arrogantly at him, two hostile disciples blurred behind, rain and lantern light, over-the-shoulder shot."},
+     "visual":STYLE+HERO+VILLAIN+"The same adult hero meets the same adult rival at the entrance of an ancient shrine, the rival speaking with a confident expression, two distant students softly blurred in the background, rain and warm lantern light, cinematic over-the-shoulder composition."},
     {"who":"林辰","voice":"zh-CN-YunxiNeural",
      "line":"你刚才说谁是废物？三年前你跪在我面前求丹药的时候，可不是这副嘴脸。今天，我就让你记起什么叫规矩。",
-     "visual":STYLE+HERO+VILLAIN+"The same hero lifts his eyes with a faint cold smile while the villain's expression changes from arrogance to shock, subtle blue energy swirling around the hero's sleeve, dramatic face-off."},
+     "visual":STYLE+HERO+VILLAIN+"The same adult hero calmly raises his eyes while the rival looks surprised, gentle blue magical light flowing around the hero's sleeve, elegant fantasy atmosphere, cinematic two-character composition."},
     {"who":"旁白","voice":"zh-CN-XiaoxiaoNeural",
      "line":"就在这时，林辰丹田深处，一枚沉寂三年的古老玉印忽然亮起。无数陌生的功法文字涌入脑海，一股远超他认知的力量，正在缓缓苏醒。",
      "visual":STYLE+HERO+"The same hero in a dark shrine interior, a mysterious ancient jade seal floating before his chest, luminous golden-blue runes spiraling around him, magical particles and strong backlight, dynamic composition."},
     {"who":"林辰","voice":"zh-CN-YunxiNeural",
      "line":"九转天衍诀……原来如此！这一世，我不仅要拿回属于我的一切，还要走出一条前人从未走过的仙路。至于你们，就从今晚开始偿还吧！",
-     "visual":STYLE+HERO+"Hero stands tall on shrine steps as rain parts around a rising pillar of blue-gold spiritual energy, ancient mountain peaks behind him, powerful determined expression, epic vertical final shot."}
+     "visual":STYLE+HERO+"The adult hero stands calmly on shrine steps as a graceful column of blue-gold spiritual light rises around him, ancient mountain peaks behind him, hopeful determined expression, epic vertical final shot."}
 ]
 
 def run(cmd):
