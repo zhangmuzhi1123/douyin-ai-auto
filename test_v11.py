@@ -115,3 +115,21 @@ class PilotTests(unittest.TestCase):
             a.picture('x','shot.png')
         self.assertIn('HTTP 400, code=123, category=validation',str(ctx.exception))
         self.assertNotIn('secret',str(ctx.exception))
+
+    @patch.dict(os.environ,{'CLOUDFLARE_ACCOUNT_ID':'demo','CLOUDFLARE_API_TOKEN':'secret'})
+    @patch.object(a.time,'sleep')
+    def test_429_policy(self,sleep):
+        import io
+        def failure(message):
+            data=a.json.dumps({'errors':[{'code':4006,'message':message}]}).encode()
+            return a.urllib.error.HTTPError('url',429,'busy',{'Retry-After':'20'},io.BytesIO(data))
+        with patch.object(a,'request',side_effect=failure('Used up free allocation of neurons')) as req:
+            with self.assertRaisesRegex(RuntimeError,'daily-allocation'):
+                a.picture('x','shot.png')
+            self.assertEqual(req.call_count,1)
+            sleep.assert_not_called()
+        with patch.object(a,'request',side_effect=[failure('Rate limited'),failure('Rate limited')]) as req:
+            with self.assertRaisesRegex(RuntimeError,'rate-limit'):
+                a.picture('x','shot.png')
+            self.assertEqual(req.call_count,2)
+            sleep.assert_called_once_with(20)
