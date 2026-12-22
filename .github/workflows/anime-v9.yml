@@ -1,0 +1,55 @@
+name: AI Manhua Drama V9.0 — Xianxia Episode 01
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-episode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout V8 content-intelligence branch
+        uses: actions/checkout@v4
+        with:
+          ref: v8.0-content-intelligence
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate V9.0
+        run: |
+          python -m py_compile anime_v9.py
+          python -c "import anime_v9; assert len(anime_v9.SCENES) == 8; assert all(s['line'] and s['visual'] for s in anime_v9.SCENES); print('V9.0 validation passed: 8 scenes')"
+
+      - name: Generate dynamic comic episode
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
+        run: python anime_v9.py
+
+      - name: Upload episode and production files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xianxia-manhua-episode-01-v9
+          path: |
+            output/anime_v9/**
+            work/anime_v9/**
+          if-no-files-found: warn
+          retention-days: 14
