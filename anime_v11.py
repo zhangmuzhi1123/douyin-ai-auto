@@ -387,6 +387,12 @@ def stamp(frame):
     seconds,ms = divmod(frame*40,1000)
     return f'00:{seconds//60:02}:{seconds%60:02},{ms:03}'
 
+def visitor_plate(i,images):
+    print(f'Shot {i+1}: original visitor artwork over temple plate',flush=True)
+    Path(f'{i}.png').write_bytes(Path('6.png').read_bytes())
+    images.sources[f'{i}.png'] = 'visitor-art'
+
+
 def main(ep,offline):
     cache = Path('.cast-v114').resolve()
     if not offline:
@@ -414,15 +420,20 @@ def main(ep,offline):
         else:
             key,prompt,seed = plan[i]
             try:
-                if ep == 1 and i in REUSE and images.sources[f'{REUSE[i]}.png'] != 'review-card':
+                if ep==1 and i==9 and images.sources.get('7.png')=='visitor-art':
+                    visitor_plate(i,images)
+                elif ep == 1 and i in REUSE and images.sources[f'{REUSE[i]}.png'] != 'review-card':
                     Path(f'{i}.png').write_bytes(Path(f'{REUSE[i]}.png').read_bytes())
                     images.sources[f'{i}.png'] = f'plate-{REUSE[i]+1}'
                 else:
                     still(i,prompt,seed,key,cache,images)
             except RejectedPanel:
-                print(f'::warning::Shot {i+1} filtered. Using chapter card, review required.',flush=True)
-                intertitle(ep,i)
-                images.sources[f'{i}.png'] = 'review-card' 
+                if ep==1 and i in (7,9) and images.sources.get('6.png')!='review-card':
+                    visitor_plate(i,images)
+                else:
+                    print(f'::warning::Shot {i+1} filtered. Using chapter card, review required.',flush=True)
+                    intertitle(ep,i)
+                    images.sources[f'{i}.png'] = 'review-card'
             print('Image source:',images.sources[f'{i}.png'],flush=True)
             Path('sources.json').write_text(json.dumps(images.sources,indent=2))
             for attempt in range(2):
@@ -435,6 +446,13 @@ def main(ep,offline):
                     if attempt: raise
                     time.sleep(3)
         durations.append(trim_voice(f'{i}.mp3',f'{i}.wav'))
+    compose(ep,offline,images,durations,w,h)
+
+
+def compose(ep,offline,images,durations,w,h):
+    shots = [s.split('|') for s in STORIES[ep-1].splitlines()]
+    plan = shot_plan(ep)
+    Path('sources.json').write_text(json.dumps(images.sources,indent=2))
     pos = 0
     subtitles,files = [],[]
     for i,(_,line,_) in enumerate(shots):
@@ -449,7 +467,8 @@ def main(ep,offline):
             z = '0.20+('+z+')'
         vf = scale+f",zoompan=z='{z}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={w}x{h}:fps=25"
         with tempfile.TemporaryDirectory() as folder:
-            motion.frames_svg(folder,ep,i,frames,min(w,720),min(h,1280))
+            shadow = images.sources.get(f'{i}.png')=='visitor-art'
+            motion.frames_svg(folder,ep,i,frames,min(w,720),min(h,1280),shadow)
             motion.foley(ep,i,frames)
             graph = (f'[0:v]{vf},setsar=1[base];[2:v]scale={w}:{h},format=rgba[fx];'
                      '[base][fx]overlay=shortest=1[v];'
@@ -472,6 +491,7 @@ def main(ep,offline):
     print(f'V{VERSION} {pos/25:.2f}s, {len(files)} shots, free-only')
     Path('result.json').write_text(json.dumps(dict(version=VERSION,episode=ep,seconds=pos/25,
         offline=offline,video_intro=False,shots=len(files),
+        illustrated_visitor=[n+1 for n in range(len(files)) if images.sources.get(f"{n}.png")=="visitor-art"],
         review_shots=[n+1 for n in range(len(files)) if images.sources.get(f"{n}.png")=="review-card"])))
     Path('check.mp4').replace(f'EP{ep}.mp4')
 
