@@ -14,8 +14,10 @@ PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 DOUBAO_KEY = os.getenv("DOUBAO_API_KEY", "").strip()
 DOUBAO_MODEL = (os.getenv("DOUBAO_MODEL") or "doubao-seed-2-2-turbo-261215").strip()
 DOUBAO_URL = (os.getenv("DOUBAO_BASE_URL") or "https://ark.cn-beijing.volces.com/api/v3/chat/completions").strip()
-SEEDREAM_MODEL = (os.getenv("SEEDREAM_MODEL") or "doubao-seedream-5-5-261028").strip()
-SEEDREAM_URL = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
+CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CF_IMAGE_MODEL = (os.getenv("CF_IMAGE_MODEL") or "@cf/black-forest-labs/flux-1-schnell").strip()
+CF_IMAGE_URL = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{CF_IMAGE_MODEL}" if CF_ACCOUNT_ID else ""
 VOICE = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
 VIDEO_SECONDS = int(os.getenv("VIDEO_SECONDS", "45"))
 SCENE_COUNT = int(os.getenv("SCENE_COUNT", "7"))
@@ -106,63 +108,58 @@ def make_story(topic):
         if attempt==0: time.sleep(3)
     log("Doubao unavailable; using curated fallback narration")
     return fallback
-def generate_seedream_image(topic, segment, path):
-    """Generate one portrait documentary still with the shared Ark API key."""
-    if not DOUBAO_KEY:
-        log("DOUBAO_API_KEY missing; skip Seedream")
+def generate_cloudflare_image(topic, segment, path):
+    """Generate a documentary still using Cloudflare Workers AI; no paid Ark fallback."""
+    if not CF_ACCOUNT_ID or not CF_API_TOKEN:
+        log("Cloudflare credentials missing; skip AI image generation")
         return False
     prompt = (
-        "制作一张高质量、真实摄影质感的自然科学纪录片画面。"
-        "竖屏9:16构图，主体明确，环境细节丰富，真实自然光与电影级光影，"
-        "专业纪录片摄影，画面具有空间纵深和真实材质。"
-        "必须准确表现旁白描述的主体和场景，不要拼贴，不要分格，不要海报，"
-        "不要文字、字幕、标志、水印、边框，不要卡通、插画或明显CG塑料质感。"
-        f"视频主题：{topic}。本镜头旁白内容：{segment}。"
-        "请选取最能代表这段旁白的单一瞬间，避免添加旁白没有提到的具体物种、建筑或事件。"
+        "Photorealistic premium natural-history documentary still, vertical 9:16 composition, "
+        "clear main subject, rich authentic environmental details, natural cinematic lighting, "
+        "realistic textures and depth, professional wildlife or archaeology documentary photography. "
+        "Show exactly the subject described; one coherent photographic moment, not a collage. "
+        "No text, captions, logos, watermark, borders, cartoon, illustration, CGI or 3D render. "
+        f"Topic: {topic}. Narration for this shot: {segment}. "
+        "Choose the most visually representative scene and do not invent specific species, buildings or events."
     )
-    payload = {
-        "model": SEEDREAM_MODEL,
-        "prompt": prompt,
-        "size": "2K",
-        "response_format": "url",
-        "output_format": "png",
-        "stream": False,
-        "watermark": False
-    }
+    payload = {"prompt": prompt}
+    req = urllib.request.Request(
+        CF_IMAGE_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + CF_API_TOKEN,
+            "Accept": "image/png"
+        },
+        method="POST"
+    )
     for attempt in range(2):
         try:
-            log(f"Seedream request {attempt+1}/2 model={SEEDREAM_MODEL}")
-            data = post_json(SEEDREAM_URL, payload, {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + DOUBAO_KEY
-            }, timeout=180)
-            items = data.get("data") or []
-            if not items:
-                raise ValueError("Seedream response has no data")
-            item = items[0]
-            image_url = item.get("url")
-            b64 = item.get("b64_json")
-            if image_url:
-                if not download(image_url, path):
-                    raise RuntimeError("Seedream image URL download failed")
-            elif b64:
-                Path(path).write_bytes(base64.b64decode(b64))
-            else:
-                raise ValueError("Seedream response has neither url nor b64_json")
-            if not Path(path).exists() or Path(path).stat().st_size < 10000:
-                raise RuntimeError("Seedream image file is missing or too small")
-            log(f"Seedream image saved: {Path(path).stat().st_size} bytes")
+            log(f"Cloudflare Workers AI request {attempt+1}/2 model={CF_IMAGE_MODEL}")
+            with urllib.request.urlopen(req, timeout=180) as response:
+                data = response.read()
+                content_type = response.headers.get("Content-Type", "").lower()
+            if "application/json" in content_type:
+                try:
+                    detail = json.loads(data.decode("utf-8", "ignore"))
+                except Exception:
+                    detail = {"error": data[:400].decode("utf-8", "ignore")}
+                raise RuntimeError("Cloudflare returned JSON instead of image: " + str(detail)[:500])
+            if len(data) < 10000:
+                raise RuntimeError(f"Cloudflare image response too small: {len(data)} bytes")
+            Path(path).write_bytes(data)
+            log(f"Cloudflare image saved: {len(data)} bytes")
             return True
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")[:500]
-            log(f"Seedream HTTP {e.code}: {body}")
+            log(f"Cloudflare Workers AI HTTP {e.code}: {body}")
             if e.code in (400, 401, 403, 404):
                 break
         except Exception as e:
-            log(f"Seedream {type(e).__name__}: {e}")
+            log(f"Cloudflare Workers AI {type(e).__name__}: {e}")
         if attempt == 0:
             time.sleep(4)
-    log("Seedream unavailable; falling back to stock/Commons assets")
+    log("Cloudflare Workers AI unavailable; falling back to Pixabay/Commons")
     return False
 
 def tags_ok(tags, required):
@@ -319,7 +316,7 @@ def make_video(topic,script,stamp):
         log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
         ai_image=job/f"seedream_{i:02}.png"
-        generated=generate_seedream_image(topic,segment,ai_image)
+        generated=generate_cloudflare_image(topic,segment,ai_image)
         found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
         if generated:
             digest=asset_digest(ai_image)
@@ -330,7 +327,7 @@ def make_video(topic,script,stamp):
             else:
                 used_hashes.add(digest)
                 make_image_clip(ai_image,clip,seg)
-                attribution.append(f"Volcengine Seedream image: {SEEDREAM_MODEL}")
+                attribution.append(f"Cloudflare Workers AI image: {CF_IMAGE_MODEL}")
         if found and not generated:
             kind,h=found[0]
             used_assets.add(str(h.get("id") or h.get("pageURL") or ""))
