@@ -1,5 +1,8 @@
 name: AI Manhua V11.1.1 B
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/anime-v11.yml']
   workflow_dispatch:
     inputs:
       episode:
@@ -22,11 +25,11 @@ on:
         required: false
 permissions: {}
 concurrency:
-  group: manhua-v11-${{ inputs.episode }}
+  group: manhua-v11-${{ inputs.episode || '1' }}
   cancel-in-progress: false
 jobs:
   pilot:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'af9340ea4d5b50b846df54abdbbfaf9a7c157fed')
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
@@ -48,12 +51,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cast-v111
-          key: cast-v111-${{ inputs.cast_version }}
+          key: cast-v111-${{ inputs.cast_version || '1' }}
       - name: Render one episode
         env:
-          CAST_VERSION: ${{ inputs.cast_version }}
-          EP: ${{ inputs.episode }}
-          PAID: ${{ inputs.paid }}
+          CAST_VERSION: ${{ inputs.cast_version || '1' }}
+          EP: ${{ inputs.episode || '1' }}
+          PAID: ${{ inputs.paid || 'false' }}
           RECOVER_TASK: ${{ inputs.recover_task }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -66,7 +69,7 @@ jobs:
       - name: Downloadable episode only
         uses: actions/upload-artifact@v4
         with:
-          name: EP${{ inputs.episode }}-V11.1.1-${{ github.run_attempt }}
+          name: EP${{ inputs.episode || '1' }}-V11.1.1-${{ github.run_attempt }}
           path: output/v11-*/EP*.mp4
           compression-level: 0
           if-no-files-found: error
@@ -74,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: materials-v111-ep${{ inputs.episode }}-${{ github.run_attempt }}
+          name: materials-v111-ep${{ inputs.episode || '1' }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
             output/v11-*/*.txt
