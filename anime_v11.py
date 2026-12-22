@@ -60,14 +60,14 @@ STORIES = [
 旁|禁地深处，千百个林辰睁开了眼。|endless rows of identical blue robed Lin clones opening glowing eyes"""]
 TITLES = ['雨夜重生', '第二条命', '影子的脚印']
 CAST = {'林':'Yunxi', '兄':'Yunyang', '旁':'Xiaoxiao', '替':'Yunjian'}
-VERSION = '11.2'
+VERSION = '11.3'
 STYLE = ('Chinese xianxia ink manhua, vertical panel, teal shadows, amber rim light, '
          'rainy night, sharp brushwork, central subject, clean unlettered illustration.')
 PORTRAITS = {
-    'lin': ('Single teenage male swordsman, angular boyish face, straight thick eyebrows, '
-            'dark eyes, black high ponytail with crimson tie, dark indigo martial tunic, '
+    'lin': ('Ancient Chinese male swordsman in layered navy hanfu, youthful angular face, '
+            'long black hair in high ponytail, red ribbon, blue silk crossed collar, '
             'alert gaze right, chest up, head centered, temple gate in soft focus. ', 17161),
-    'shen': ('Single young adult male swordsman, clean shaven, sharp masculine jawline, '
+    'shen': ('Ancient Chinese male swordsman in white silk hanfu, clean shaven, sharp masculine jawline, '
              'narrow eyes, black topknot under small silver crown, white robes with black trim, '
              'cold gaze left, chest up, head centered, dark doorway behind him. ', 28272)
 }
@@ -84,7 +84,7 @@ PANELS = [
      'Polished sword blade half drawn from a scabbard surrounded by suspended droplets',
      'Open palm supporting a small translucent jade seal glowing crimson, red light spills onto fingers',
      'Extreme macro of jade seal surface engraved with exactly two glowing crimson spiral sigils side by side',
-     'Distant faceless silhouette in white robes outside a doorway, black hair under silver crown, two glowing red eyes'],
+     'Backlit male silhouette in long white hanfu standing outside a temple doorway, ominous shadow, rain'],
     ['Steel sword thrusting through a wooden door, flying splinters', 'lin','shen',
      'Closeup of a dark palm-shaped bruise at a white robe collar, cropped below chin',
      'lin','Two black jade tokens lying side by side in a black glove',
@@ -143,6 +143,46 @@ def trim_voice(source, target):
         out.writeframes(raw[2*start:2*end])
     return (end-start)/rate
 
+DREAM = 'Lykon/dreamshaper-8'
+HF_DIR = Path(__file__).resolve().parent / '.hf-v113'
+
+
+def prepare_art():
+    """Download only public config and safe UNet weights. No remote inference."""
+    token = os.environ.pop('HF_TOKEN','').strip() or False
+    from huggingface_hub import HfApi, hf_hub_download
+    api = HfApi(token=token)
+    if token:
+        try:
+            api.whoami(token=token)
+            print('HF authentication verified',flush=True)
+        except Exception as exc:
+            print('::warning::HF authentication unavailable:',type(exc).__name__)
+            token = False
+            api = HfApi(token=False)
+    else:
+        print('::warning::HF_TOKEN missing, public download only')
+    info = api.model_info(DREAM)
+    license_id = (info.card_data or {}).get('license','unspecified')
+    print('Model:',DREAM,'license:',license_id,'revision:',info.sha,flush=True)
+    if license_id not in ('creativeml-openrail-m','openrail','openrail++','apache-2.0'):
+        raise ValueError('Review model license before download')
+    files = {f.rfilename for f in info.siblings}
+    weights = next(f for f in ('unet/diffusion_pytorch_model.fp16.safetensors',
+                            'unet/diffusion_pytorch_model.safetensors') if f in files)
+    for filename in ('unet/config.json',weights):
+        hf_hub_download(DREAM,filename,revision=info.sha,local_dir=HF_DIR,token=token)
+    (HF_DIR/'ready.json').write_text(json.dumps(dict(model=DREAM,revision=info.sha,
+        license=license_id,variant='fp16' if '.fp16.' in weights else None)))
+    print('DreamShaper weights ready',flush=True)
+
+
+def local_prompt(prompt):
+    subject = prompt.split('Chinese xianxia')[0].split('. Tight framing')[0]
+    return ('Chinese wuxia manhua, '+subject+
+            ', atmospheric night rain, teal and gold, ink linework, cel shading, dramatic light')
+
+
 class RejectedPanel(Exception):
     pass
 
@@ -186,13 +226,14 @@ class FreeImages:
             self.pipe = local_pipeline()
         import torch
         with torch.inference_mode():
-            result = self.pipe('detailed anime key visual of '+prompt.split('Chinese xianxia')[0]+' Chinese fantasy, blue rain, dramatic lighting, fine lineart',
-                height=576,width=384,num_inference_steps=4,guidance_scale=1.0,
+            result = self.pipe(local_prompt(prompt),
+                negative_prompt='modern fashion, streetwear, hoodie, sneakers, city, logo, letters, watermark, blurry, deformed, extra fingers, photo',
+                height=576,width=384,num_inference_steps=4,guidance_scale=1.7,
                 generator=torch.Generator(device='cpu').manual_seed(seed))
         if result.nsfw_content_detected and result.nsfw_content_detected[0]:
             raise RejectedPanel
         result.images[0].save(path,format='PNG')
-        self.sources[path.name] = 'local-sd15-lcm'
+        self.sources[path.name] = vars(self.pipe).get("art_model","local-sd15-lcm")
 
 
 def local_pipeline():
@@ -212,6 +253,19 @@ def local_pipeline():
     pipe = StableDiffusionPipeline.from_pretrained(
         'stable-diffusion-v1-5/stable-diffusion-v1-5',use_safetensors=True,
         torch_dtype=torch.float32)
+    pipe.art_model = 'local-sd15-lcm'
+    if (HF_DIR/'ready.json').exists():
+        from diffusers import UNet2DConditionModel
+        meta = json.loads((HF_DIR/'ready.json').read_text())
+        try:
+            pipe.unet = UNet2DConditionModel.from_pretrained(
+                str(HF_DIR/'unet'),variant=meta['variant'],use_safetensors=True,
+                local_files_only=True,torch_dtype=torch.float32)
+            pipe.art_model = 'dreamshaper8-unet-lcm'
+            Path('model.json').write_text(json.dumps(meta,indent=2))
+        except (OSError,RuntimeError,ValueError) as exc:
+            print('::warning::Using base SD UNet:',type(exc).__name__)
+    print('Active image model:',pipe.art_model,flush=True)
     pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
     pipe.load_lora_weights('latent-consistency/lcm-lora-sdv1-5',
                            weight_name='pytorch_lora_weights.safetensors',use_safetensors=True)
@@ -299,7 +353,7 @@ def stamp(frame):
     return f'00:{seconds//60:02}:{seconds%60:02},{ms:03}'
 
 def main(ep,offline):
-    cache = Path('.cast-v111').resolve()
+    cache = Path('.cast-v113').resolve()
     if not offline:
         cache.mkdir(exist_ok=True)
     folder = Path('offline' if offline else 'output') / f'v11-ep{ep}'
@@ -373,6 +427,13 @@ def main(ep,offline):
     Path('check.mp4').replace(f'EP{ep}.mp4')
 
 if __name__=='__main__':
+    import sys
+    if sys.argv[1:] == ['--prepare-art']:
+        try:
+            prepare_art()
+        except Exception as exc:
+            print('::warning::DreamShaper download not ready, using SD 1.5:',type(exc).__name__)
+        sys.exit(0)
     parser = argparse.ArgumentParser()
     parser.add_argument('episode',type=int,choices=[1,2,3])
     parser.add_argument('--offline',action='store_true')
