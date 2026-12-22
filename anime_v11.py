@@ -60,7 +60,7 @@ STORIES = [
 旁|禁地深处，千百个林辰睁开了眼。|endless rows of identical blue robed Lin clones opening glowing eyes"""]
 TITLES = ['雨夜重生', '第二条命', '影子的脚印']
 CAST = {'林':'Yunxi', '兄':'Yunyang', '旁':'Xiaoxiao', '替':'Yunjian'}
-VERSION = '11.1'
+VERSION = '11.1.1'
 STYLE = ('Chinese xianxia ink manhua, vertical panel, teal shadows, amber rim light, '
          'rainy night, sharp brushwork, central subject, clean unlettered illustration.')
 PORTRAITS = {
@@ -146,12 +146,12 @@ def trim_voice(source, target):
 def still(i,prompt,seed,key,cache):
     dest = Path(f'{i}.png')
     if key == 'insert':
-        picture(prompt,dest,seed)
+        picture(prompt,dest)
         return
     from PIL import Image
     asset = cache / f'{key}-{seed}.png'
     if not asset.exists():
-        picture(prompt,asset,seed)
+        picture(prompt,asset)
     with Image.open(asset) as im:
         im.verify()
     dest.write_bytes(asset.read_bytes())
@@ -220,11 +220,26 @@ def probe(path):
     return float(subprocess.check_output(['ffprobe','-v','error','-show_entries',
         'format=duration','-of','csv=p=0',path]))
 
-def picture(prompt, path, seed):
+def picture(prompt, path):
     from PIL import Image
-    account = os.environ['CLOUDFLARE_ACCOUNT_ID']
-    raw = request(f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell',
-                  os.environ['CLOUDFLARE_API_TOKEN'],dict(prompt=prompt,seed=seed))
+    account = os.environ['CLOUDFLARE_ACCOUNT_ID'].strip()
+    url = f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
+    # Portrait IDs belong to our local cache only. Use the V11 request schema.
+    try:
+        raw = request(url, os.environ['CLOUDFLARE_API_TOKEN'].strip(), {'prompt':prompt})
+    except urllib.error.HTTPError as exc:
+        # Never log headers, account URL or raw provider response.
+        code, reason = 'unknown', 'unspecified'
+        try:
+            data = json.loads(exc.read(8192))
+            item = data['errors'][0]
+            code = str(int(item['code']))
+            message = str(item.get('message','')).lower()
+            reason = next((word for word in ('quota','limit','authentication','permission',
+                'schema','validation','prompt','content','model','billing') if word in message),reason)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+            pass
+        raise RuntimeError(f'Cloudflare {path}: HTTP {exc.code}, code={code}, category={reason}') from None
     if raw.lstrip().startswith(b'{'):
         raw = base64.b64decode(json.loads(raw)['result']['image'].split(',')[-1])
     Path(path).write_bytes(raw)
