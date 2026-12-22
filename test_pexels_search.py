@@ -54,8 +54,8 @@ try:
         print("STOP: possible anti-bot / challenge page detected:", ", ".join(found))
         sys.exit(0)
 
-    video_urls = set(re.findall(r'https?://[^\\s"<>]+?\\.mp4(?:\\?[^\\s"<>]*)?', html, re.I))
-    pexels_video_pages = set(re.findall(r'href=["\\']([^"\\']*/video/[^"\\']+)["\\']', html, re.I))
+    video_urls = set(re.findall(r'https?://[^\s"<>]+?\.mp4(?:\?[^\s"<>]*)?', html, re.I))
+    pexels_video_pages = set(re.findall(r"""href=["']([^"']*/video/[^"']+)["']""", html, re.I))
     print("HTML bytes:", len(response.content))
     print("Direct MP4 URL patterns:", len(video_urls))
     print("Public video-page links:", len(pexels_video_pages))
