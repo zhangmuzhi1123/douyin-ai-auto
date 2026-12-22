@@ -1,0 +1,67 @@
+name: AI Manhua V11 B
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: 凡尘仙骨试播集
+        type: choice
+        options: ['1', '2', '3']
+        default: '1'
+      paid:
+        description: 授权一次5秒视频请求并创建防重标签（先核对价格和免费额度）
+        type: boolean
+        default: false
+      recover_task:
+        description: 已有方舟任务ID（填入后只查询该任务，不新下单）
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: manhua-v11-${{ inputs.episode }}
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: write # atomic budget tag, token passed only when requesting paid generation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          python -m pip install edge-tts==7.2.3 Pillow==11.3.0
+      - run: python -m unittest test_v11
+      - name: Render one episode
+        env:
+          EP: ${{ inputs.episode }}
+          PAID: ${{ inputs.paid }}
+          RECOVER_TASK: ${{ inputs.recover_task }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ inputs.paid && !inputs.recover_task && github.token || '' }}
+          ARK_API_KEY: ${{ (inputs.paid || inputs.recover_task) && secrets.ARK_API_KEY || '' }}
+          VIDEO_MODEL: ${{ vars.V11_VIDEO_MODEL }}
+          VIDEO_MAX_FEN: ${{ vars.V11_VIDEO_MAX_FEN }}
+          OTHER_MAX_FEN: ${{ vars.V11_OTHER_MAX_FEN }}
+        run: python -u anime_v11.py "$EP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manhua-v11-ep${{ inputs.episode }}-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            output/v11-*/EP*.mp4
+            output/v11-*/*.txt
+            output/v11-*/*.srt
+            output/v11-*/*.json
+            output/v11-*/*.png
+            output/v11-*/*.mp3
+            output/v11-*/action.mp4
