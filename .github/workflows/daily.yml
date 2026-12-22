@@ -32,6 +32,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Validate Python syntax
+        run: python -m py_compile generate.py
+
       - name: Generate V7.3 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
