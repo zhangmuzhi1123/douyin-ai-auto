@@ -1,4 +1,4 @@
-name: Douyin AI Auto Video V7.1
+name: Douyin AI Auto Video V7.2
 
 on:
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate V7.1 video
+      - name: Generate V7.2 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
@@ -52,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: douyin-ai-v7-1-output
+          name: douyin-ai-v7-2-output
           path: |
             output/*
             work/job_*/asset_attributions.txt
