@@ -1,4 +1,4 @@
-name: Douyin AI Auto Video V7.3
+name: Douyin AI Auto Video V8.0
 
 on:
   workflow_dispatch:
@@ -33,9 +33,11 @@ jobs:
           pip install -r requirements.txt
 
       - name: Validate Python syntax
-        run: python -m py_compile generate.py
+        run: |
+            python -m py_compile generate.py content_engine.py
+            python -c "from content_engine import select_topic, build_brief; t=select_topic(['深海发光生物','宇宙深空探索','远古文明遗迹','野生动物奇观']); b=build_brief(t); assert b['hook'] and b['title'] and b['hashtags']; print('V8.0 smoke test passed:', t)"
 
-      - name: Generate V7.3 video
+      - name: Generate V8.0 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
@@ -55,9 +57,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: douyin-ai-v7-3-output
+          name: douyin-ai-v8-0-output
           path: |
-            output/*
+            output/**
+            content_performance.json
             work/job_*/asset_attributions.txt
           if-no-files-found: warn
           retention-days: 14

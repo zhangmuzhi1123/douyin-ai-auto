@@ -22,6 +22,7 @@ CF_IMAGE_URL = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/a
 VOICE = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
 VIDEO_SECONDS = int(os.getenv("VIDEO_SECONDS", "45"))
 SCENE_COUNT = int(os.getenv("SCENE_COUNT", "7"))
+SAMPLE_MODE = os.getenv("SAMPLE_MODE", "").strip().lower()
 UA = "DouyinAIAuto/6.0 (educational video generator)"
 
 # Curated subject dictionaries prevent vague/unsafe fallback searches.
@@ -66,15 +67,36 @@ def clean_script(s):
             elif kept: break
         s=kept if len(kept)>=100 else s[:255]
     return s
-def make_story(topic):
+def make_story(topic, brief=None):
     fallback=FALLBACKS[topic]
+    sample_mode = SAMPLE_MODE == "deep_sea_5" and topic == "深海发光生物"
+    if sample_mode:
+        fallback = ("在深海，黑暗并不代表没有光。鮟鱇鱼用头顶的发光诱饵吸引猎物；灯笼鱼利用身体上的发光器，在深海中隐藏轮廓。"
+                    "有些水母会发出柔和的蓝光，像漂浮的灯。巨型管水母由许多个体组成，能形成很长的透明群体。"
+                    "萤火鱿在海中闪烁，可能用于迷惑天敌。这些光各有用途，并不是深海生物共同的魔法。"
+                    "如果只能选一种，你最想近距离观察哪一种？")
     if not DOUBAO_KEY:
         log("DOUBAO_API_KEY missing; use curated fallback narration")
         return fallback
     # Plain text avoids JSON truncation and quoting failures in narration.
-    prompt=("你是中文科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
-            "不要JSON、标题、Markdown、创作步骤或解释。开头有吸引力，中间讲清楚知识点，结尾留一个思考。"
-            "围绕主题中真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。主题："+topic)
+    brief = brief or {}
+    brief_context = (
+        "本期栏目："+str(brief.get("series", ""))+"；"
+        "切入角度："+str(brief.get("angle", ""))+"；"
+        "开场钩子参考："+str(brief.get("hook", ""))+"；"
+        "结尾互动方向："+str(brief.get("cta", ""))+"。"
+    )
+    if sample_mode:
+        prompt=("你是严谨的中文海洋纪录片编剧。只输出约210至245个汉字的中文口播稿，不要标题、JSON或解释。"
+                "主题是深海生物如何发光。必须按顺序准确介绍五种对象：鮟鱇鱼（发光诱饵）、灯笼鱼（身体发光器）、"
+                "发光水母（柔和生物荧光）、巨型管水母（由多个个体组成的群体）、萤火鱿（海中闪光行为）。"
+                "每种只讲可靠且不过度绝对化的事实，不编造具体深度、数量或科学家发现。开头3秒有强悬念，"
+                "每种生物之间有自然过渡，结尾提出一个具体互动问题。简体中文。")
+    else:
+        prompt=("你是中文短视频科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
+                "不要JSON、标题、Markdown、创作步骤或解释。前两句必须迅速建立好奇心，中间讲清楚一个具体知识点，结尾留下记忆点。"
+                "围绕真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。"
+                "不要照抄参考钩子，必须写成自然、原创的口播。栏目策划："+brief_context+"主题："+topic)
     payload={"model":DOUBAO_MODEL,"messages":[
         {"role":"system","content":"你擅长严谨、易懂、有画面感的中文纪录片旁白。"},
         {"role":"user","content":prompt}],
@@ -504,6 +526,10 @@ SCENE_RULES = [
     (("老虎","虎"), "wild tiger in natural forest", [["tiger"]]),
     (("雪豹","豹"), "snow leopard in wild mountains", [["leopard"]]),
     (("海龟","乌龟"), "sea turtle swimming underwater", [["turtle"]]),
+    (("鮟鱇鱼","鮟鱇"), "anglerfish bioluminescent lure deep sea close up", [["anglerfish"]]),
+    (("灯笼鱼",), "lanternfish bioluminescent photophores deep ocean", [["lanternfish"]]),
+    (("巨型管水母","管水母"), "giant siphonophore long transparent colony deep sea", [["siphonophore"]]),
+    (("萤火鱿","发光鱿鱼"), "firefly squid bioluminescent underwater", [["squid","bioluminescent"]]),
     (("水母","发光水母"), "bioluminescent jellyfish underwater", [["jellyfish"]]),
     (("章鱼","乌贼"), "octopus underwater in ocean", [["octopus"]]),
     (("鲨鱼",), "shark swimming underwater", [["shark"]]),
@@ -602,7 +628,7 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V7.3 adaptive multi-source retrieval: {n} scenes; target_dynamic_ratio=70%; Pexels_key_present={bool(PEXELS_KEY)}")
+    log(f"V8.1 multi-source retrieval: {n} scenes; target_dynamic_ratio=70%; Pexels_key_present={bool(PEXELS_KEY)}")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     counts={"dynamic":0,"ai_still":0,"stock_still":0,"card":0}
     for i,segment in enumerate(scenes):
@@ -657,6 +683,11 @@ def make_video(topic,script,stamp):
         if source_done:
             counts["dynamic"]+=1
         else:
+            if SAMPLE_MODE == "deep_sea_5":
+                raise RuntimeError(
+                    f"STRICT_DYNAMIC_SAMPLE: scene {i+1} has no verified moving-video source "
+                    f"for subject={query!r}; refusing to replace it with a still image or title card"
+                )
             ai_image=job/f"cloudflare_{i:02}.jpg"
             generated=generate_cloudflare_image(topic,segment,ai_image,query)
             if generated:
@@ -698,17 +729,17 @@ def make_video(topic,script,stamp):
         if not clip.exists(): raise RuntimeError(f"Scene {i+1} failed to render")
         clips.append(clip)
     dynamic_ratio=counts["dynamic"]/max(1,n)*100
-    log(f"V7.3 SOURCE SUMMARY: dynamic_video={counts['dynamic']}/{n} ({dynamic_ratio:.1f}%), AI_still={counts['ai_still']}, stock_still={counts['stock_still']}, cards={counts['card']}; target=70% (not guaranteed)")
+    log(f"V8.1 SOURCE SUMMARY: dynamic_video={counts['dynamic']}/{n} ({dynamic_ratio:.1f}%), AI_still={counts['ai_still']}, stock_still={counts['stock_still']}, cards={counts['card']}; target=70% (not guaranteed)")
     concat=job/"concat.txt"
     concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips),encoding="utf-8")
     silent=job/"silent.mp4"
     run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-an",str(silent)])
     srt=job/"subtitles.ass"; split_subtitles(script,duration,srt)
-    out=OUT/f"douyin_v7_3_{stamp}.mp4"
+    out=OUT/f"douyin_v8_1_{stamp}.mp4"
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V7.3: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V8.1: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 
@@ -728,13 +759,23 @@ def make_card(topic,query,path):
     im.save(path)
 def main():
     random.seed()
-    topic=random.choice(TOPICS)["topic"]
-    log(f"Selected topic: {topic}")
-    script=make_story(topic)
+    from content_engine import select_topic, build_brief, save_package, record_publish
+    topic_names=[item["topic"] for item in TOPICS]
+    topic = "深海发光生物" if SAMPLE_MODE == "deep_sea_5" else select_topic(topic_names)
+    brief=build_brief(topic)
+    log(f"V8.1 selected topic: {topic}; sample_mode={SAMPLE_MODE or 'off'}; series={brief['series']}; angle={brief['angle']}")
+    log(f"Content hook: {brief['hook']}")
+    script=make_story(topic,brief)
     log(f"Narration chars={len(script)}; preview={script[:55]}")
     stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
     out=make_video(topic,script,stamp)
-    (OUT/f"script_{stamp}.txt").write_text(f"{topic}\n\n{script}",encoding="utf-8")
+    (OUT/f"script_{stamp}.txt").write_text(f"{topic}\n栏目：{brief['series']}\n切入角度：{brief['angle']}\n\n{script}",encoding="utf-8")
+    package_path=save_package(brief,stamp)
+    record_publish(topic,stamp,package_path)
+    post_text=(f"{brief['title']}\n\n{brief['cta']}\n\n" + " ".join("#"+tag for tag in brief["hashtags"]))
+    (OUT/f"publish_{stamp}.txt").write_text(post_text,encoding="utf-8")
+    log(f"V8.0 content package saved: {package_path}")
+    log(f"V8.0 publish copy saved: output/publish_{stamp}.txt")
     log(f"SUCCESS {out}")
 if __name__=="__main__":
     main()
