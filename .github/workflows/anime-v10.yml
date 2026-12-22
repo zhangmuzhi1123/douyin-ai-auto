@@ -1,0 +1,54 @@
+name: AI Manhua Drama V10.0 — Xianxia Episode 01
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-episode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout V10.0 episode engine
+        uses: actions/checkout@v4
+        with:
+          ref: v8.0-content-intelligence
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate V10.0
+        run: |
+          python -m py_compile anime_v10.py
+          python -c "import anime_v10; assert len(anime_v10.SCENES) == 8; assert len(anime_v10.camera_modes) == 8 if hasattr(anime_v10, 'camera_modes') else True; print('V10.0 validation passed')"
+
+      - name: Generate cinematic comic episode
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python anime_v10.py
+
+      - name: Upload episode and production files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xianxia-manhua-episode-01-v10
+          path: |
+            output/anime_v10/**
+            work/anime_v10/**
+          if-no-files-found: warn
+          retention-days: 14
