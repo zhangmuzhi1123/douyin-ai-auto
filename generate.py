@@ -145,7 +145,7 @@ def build_image_prompt(topic, segment, scene_query=None):
     )
 
 
-def generate_cloudflare_image(topic, segment, path):
+def generate_cloudflare_image(topic, segment, path, scene_query=None):
     """Generate a documentary still using Cloudflare Workers AI.
 
     Workers AI image models may return either raw image bytes or JSON with
@@ -154,7 +154,7 @@ def generate_cloudflare_image(topic, segment, path):
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         log("Cloudflare credentials missing; skip AI image generation")
         return False
-    prompt = build_image_prompt(topic, segment)
+    prompt = build_image_prompt(topic, segment, scene_query)
     payload = {"prompt": prompt}
     req = urllib.request.Request(
         CF_IMAGE_URL,
@@ -383,7 +383,7 @@ def make_video(topic,script,stamp):
         log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
         ai_image=job/f"cloudflare_{i:02}.jpg"
-        generated=generate_cloudflare_image(topic,segment,ai_image)
+        generated=generate_cloudflare_image(topic,segment,ai_image,query)
         found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
         if generated:
             digest=asset_digest(ai_image)
