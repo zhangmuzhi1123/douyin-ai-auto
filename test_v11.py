@@ -94,3 +94,24 @@ class PilotTests(unittest.TestCase):
             read.return_value = quiet
             with self.assertRaises(ValueError):
                 a.trim_voice('empty',target)
+
+    @patch.dict(os.environ,{'CLOUDFLARE_ACCOUNT_ID':'demo','CLOUDFLARE_API_TOKEN':'secret'})
+    def test_cloudflare_payload(self):
+        import io
+        import tempfile
+        from PIL import Image
+        out = io.BytesIO()
+        Image.new('RGB',(10,10)).save(out,format='PNG')
+        with tempfile.TemporaryDirectory() as folder, patch.object(a,'request',return_value=out.getvalue()) as req:
+            a.picture('a bronze bell',a.Path(folder)/'bell.png')
+            self.assertEqual(req.call_args.args[2],{'prompt':'a bronze bell'})
+
+    @patch.dict(os.environ,{'CLOUDFLARE_ACCOUNT_ID':'demo','CLOUDFLARE_API_TOKEN':'secret'})
+    def test_cloudflare_error(self):
+        import io
+        response = io.BytesIO(b'{"errors":[{"code":123,"message":"validation error secret"}]}')
+        error = a.urllib.error.HTTPError('url',400,'bad',{},response)
+        with patch.object(a,'request',side_effect=error), self.assertRaises(RuntimeError) as ctx:
+            a.picture('x','shot.png')
+        self.assertIn('HTTP 400, code=123, category=validation',str(ctx.exception))
+        self.assertNotIn('secret',str(ctx.exception))
