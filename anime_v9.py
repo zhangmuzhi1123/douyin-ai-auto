@@ -13,7 +13,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 WORK.mkdir(parents=True, exist_ok=True)
 ACCOUNT = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-MODEL = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+MODEL = (os.getenv("CF_IMAGE_MODEL") or "@cf/black-forest-labs/flux-1-schnell").strip()
 IMAGE_URL = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/run/{MODEL}" if ACCOUNT else ""
 W, H, FPS = 1080, 1920, 25
 
@@ -104,6 +104,10 @@ def generate_image(prompt, target):
                 im.verify()
             print(f"[V9.0] image ready: {target.name} ({len(raw)} bytes)", flush=True)
             return
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")[:1200]
+            last = RuntimeError(f"Cloudflare HTTP {exc.code}: {body}")
+            print(f"[V9.0] image attempt {attempt+1} failed: {last}", flush=True)
         except Exception as exc:
             last = exc
             print(f"[V9.0] image attempt {attempt+1} failed: {type(exc).__name__}: {exc}", flush=True)
