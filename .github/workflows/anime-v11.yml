@@ -1,5 +1,8 @@
-name: AI Manhua V11.1.1 B
+name: AI Manhua V11.2 A Free
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/anime-v11.yml']
   workflow_dispatch:
     inputs:
       episode:
@@ -12,25 +15,21 @@ on:
         type: choice
         options: ['1', '2', '3']
         default: '1'
-      paid:
-        description: 授权一次5秒视频请求并创建防重标签（先核对价格和免费额度）
+      local_only:
+        description: 仅在运行机上生图，不请求 Cloudflare
         type: boolean
         default: false
-      recover_task:
-        description: 已有方舟任务ID（填入后只查询该任务，不新下单）
-        type: string
-        required: false
 permissions: {}
 concurrency:
-  group: manhua-v11-${{ inputs.episode }}
+  group: manhua-v11-${{ inputs.episode || '1' }}
   cancel-in-progress: false
 jobs:
   pilot:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'd1d3bb2945eee603f06687665e3ee43cd2378e97')
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 60
     permissions:
-      contents: write # atomic budget tag, token passed only when requesting paid generation
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,25 +47,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cast-v111
-          key: cast-v111-${{ inputs.cast_version }}
+          key: cast-v111-${{ inputs.cast_version || '1' }}
       - name: Render one episode
         env:
-          CAST_VERSION: ${{ inputs.cast_version }}
-          EP: ${{ inputs.episode }}
-          PAID: ${{ inputs.paid }}
-          RECOVER_TASK: ${{ inputs.recover_task }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GH_TOKEN: ${{ inputs.paid && !inputs.recover_task && github.token || '' }}
-          ARK_API_KEY: ${{ (inputs.paid || inputs.recover_task) && secrets.ARK_API_KEY || '' }}
-          VIDEO_MODEL: ${{ vars.V11_VIDEO_MODEL }}
-          VIDEO_MAX_FEN: ${{ vars.V11_VIDEO_MAX_FEN }}
-          OTHER_MAX_FEN: ${{ vars.V11_OTHER_MAX_FEN }}
+          CAST_VERSION: ${{ inputs.cast_version || '1' }}
+          EP: ${{ inputs.episode || '1' }}
+          LOCAL_ONLY: ${{ inputs.local_only }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ !inputs.local_only && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ !inputs.local_only && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: python -u anime_v11.py "$EP"
       - name: Downloadable episode only
         uses: actions/upload-artifact@v4
         with:
-          name: EP${{ inputs.episode }}-V11.1.1-${{ github.run_attempt }}
+          name: EP${{ inputs.episode || '1' }}-V11.2-${{ github.run_attempt }}
           path: output/v11-*/EP*.mp4
           compression-level: 0
           if-no-files-found: error
@@ -74,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: materials-v111-ep${{ inputs.episode }}-${{ github.run_attempt }}
+          name: materials-v112-ep${{ inputs.episode || '1' }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
             output/v11-*/*.txt
@@ -82,4 +75,3 @@ jobs:
             output/v11-*/*.json
             output/v11-*/*.png
             output/v11-*/*.mp3
-            output/v11-*/action.mp4
