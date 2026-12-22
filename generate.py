@@ -683,6 +683,11 @@ def make_video(topic,script,stamp):
         if source_done:
             counts["dynamic"]+=1
         else:
+            if SAMPLE_MODE == "deep_sea_5":
+                raise RuntimeError(
+                    f"STRICT_DYNAMIC_SAMPLE: scene {i+1} has no verified moving-video source "
+                    f"for subject={query!r}; refusing to replace it with a still image or title card"
+                )
             ai_image=job/f"cloudflare_{i:02}.jpg"
             generated=generate_cloudflare_image(topic,segment,ai_image,query)
             if generated:
