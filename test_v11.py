@@ -153,3 +153,23 @@ class HubTests(unittest.TestCase):
             for call in hub.hf_hub_download.call_args_list:
                 self.assertEqual(call.kwargs['revision'],'abc')
                 self.assertEqual(call.kwargs['token'],'test-value')
+
+class MotionTests(unittest.TestCase):
+    def test_continuity(self):
+        plan=a.shot_plan(1)
+        for dest,src in a.REUSE.items():
+            self.assertLess(src,dest)
+            self.assertEqual(plan[dest],plan[src])
+        self.assertEqual(plan[4],plan[8])
+        self.assertEqual(plan[7],plan[9])
+        self.assertIn('male',plan[4][1])
+        self.assertNotEqual(plan[4],plan[7])
+
+    def test_layers(self):
+        import xml.etree.ElementTree as xml
+        for ep in (1,2,3):
+            for i in range(15):
+                f=a.motion.foreground
+                layer=f(ep,i,.4,.1)
+                xml.fromstring('<svg>'+layer+'</svg>')
+                self.assertNotEqual(layer,f(ep,i,1,.8))
