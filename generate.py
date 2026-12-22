@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V7.0
+# Douyin AI Auto Video V7.1
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -37,7 +37,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V7.0] {msg}", flush=True)
+def log(msg): print(f"[V7.1] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -298,6 +298,98 @@ def nasa_video_search(query, used_assets):
         log(f"NASA video search error: {e}")
         return []
 
+def internet_archive_video_search(query, required, used_assets):
+    """Find openly licensed video files in the Internet Archive.
+
+    Only CC0, CC BY, CC BY-SA and public-domain-labelled items are eligible.
+    Items without a machine-readable permissive license are skipped.
+    """
+    if not query:
+        return []
+    params = [
+        ("q", f'title:("{query}") AND mediatype:movies'),
+        ("fl[]", "identifier"),
+        ("fl[]", "title"),
+        ("fl[]", "licenseurl"),
+        ("fl[]", "creator"),
+        ("rows", "15"),
+        ("page", "1"),
+        ("output", "json"),
+    ]
+    try:
+        data = http_json(
+            "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params),
+            headers={"User-Agent": UA},
+            timeout=30
+        )
+        docs = (data.get("response") or {}).get("docs", [])
+        results = []
+        for item in docs:
+            identifier = str(item.get("identifier") or "")
+            title = str(item.get("title") or "")
+            license_url = str(item.get("licenseurl") or "").lower()
+            if not identifier or identifier in used_assets:
+                continue
+            if not tags_ok(title, required):
+                continue
+            permissive = (
+                "creativecommons.org/publicdomain/" in license_url
+                or "creativecommons.org/zero/" in license_url
+                or "creativecommons.org/licenses/by/" in license_url
+                or "creativecommons.org/licenses/by-sa/" in license_url
+            )
+            if not permissive:
+                log(f"Internet Archive skipped: no approved commercial-use license | {title[:90]}")
+                continue
+
+            metadata = http_json(
+                "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe=""),
+                headers={"User-Agent": UA},
+                timeout=30
+            )
+            files = metadata.get("files") or []
+            candidates = []
+            for entry in files:
+                name = str(entry.get("name") or "")
+                fmt = str(entry.get("format") or "").lower()
+                size_text = str(entry.get("size") or "0")
+                try:
+                    size = int(size_text)
+                except (TypeError, ValueError):
+                    size = 0
+                suffix = Path(name).suffix.lower()
+                if suffix not in (".mp4", ".webm", ".ogv"):
+                    continue
+                if fmt and not any(x in fmt for x in ("mpeg4", "h.264", "webm", "ogg video", "ogv")):
+                    continue
+                if size and size > 300 * 1024 * 1024:
+                    continue
+                if size and size < 100 * 1024:
+                    continue
+                candidates.append((name, size))
+            if not candidates:
+                continue
+            candidates.sort(key=lambda x: (x[0].lower().endswith(".mp4"), -x[1]), reverse=True)
+            filename = candidates[0][0]
+            media_url = (
+                "https://archive.org/download/"
+                + urllib.parse.quote(identifier, safe="")
+                + "/"
+                + urllib.parse.quote(filename, safe="/")
+            )
+            results.append({
+                "url": media_url,
+                "identifier": identifier,
+                "title": title,
+                "creator": item.get("creator", "unknown"),
+                "license": item.get("licenseurl", ""),
+                "source": "https://archive.org/details/" + urllib.parse.quote(identifier, safe="")
+            })
+        return results
+    except Exception as e:
+        log(f"Internet Archive video search error: {type(e).__name__}: {e}")
+        return []
+
 def render_stock_video(url, clip, duration, label):
     suffix=Path(urllib.parse.urlparse(url).path).suffix or ".mp4"
     raw=clip.with_name(clip.stem+"_source"+suffix)
@@ -475,7 +567,7 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V7.0 dynamic-stock-first scene plan: {n} narration segments; Pexels_key_present={bool(PEXELS_KEY)}")
+    log(f"V7.1 dynamic-stock-first scene plan: {n} narration segments; Pexels_key_present={bool(PEXELS_KEY)}")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
@@ -515,6 +607,16 @@ def make_video(topic,script,stamp):
                 used_assets.add(cv["title"])
                 attribution.append(f"Wikimedia Commons video: {cv['title']} | {cv['license']} | {cv['source']}")
                 source_done=True
+        if not source_done and query and required:
+            for item in internet_archive_video_search(query, required, used_assets):
+                if render_stock_video(item["url"], clip, seg, "Internet Archive video"):
+                    used_assets.add(item["identifier"])
+                    attribution.append(
+                        f"Internet Archive video: {item['title']} | creator={item['creator']} | "
+                        f"license={item['license']} | {item['source']}"
+                    )
+                    source_done = True
+                    break
         if not source_done:
             ai_image=job/f"cloudflare_{i:02}.jpg"
             generated=generate_cloudflare_image(topic,segment,ai_image,query)
@@ -571,7 +673,7 @@ def make_video(topic,script,stamp):
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V7.0: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V7.1: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
