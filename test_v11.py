@@ -46,3 +46,51 @@ class BudgetTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 a.action(1,'demo')
             req.assert_called_once_with(a.ARK+'/task-1','test')
+
+class PilotTests(unittest.TestCase):
+    def test_storyboard(self):
+        for ep,story in enumerate(a.STORIES,1):
+            self.assertEqual(len(story.splitlines()),15)
+            self.assertEqual(len(a.PANELS[ep-1]),15)
+            for i in range(15):
+                key,prompt,seed=a.panel(ep,i)
+                self.assertIsInstance(seed,int)
+                if key=='insert':
+                    self.assertNotIn('swordsman',prompt)
+                    self.assertNotIn('chest up',prompt)
+        for i,word in [(2,'scar'),(3,'bell'),(10,'droplet'),(13,'spiral')]:
+            self.assertIn(word,a.panel(1,i)[1])
+
+    def test_cast(self):
+        self.assertEqual(a.panel(1,4),a.panel(1,8))
+        self.assertEqual(a.panel(1,4),a.panel(2,1))
+        self.assertEqual(a.panel(1,7),a.panel(3,2))
+        self.assertNotEqual(a.panel(1,4),a.panel(1,7))
+        for actor in ('lin','shen'):
+            self.assertIn('male',a.PORTRAITS[actor][0])
+
+    def test_portrait_cache(self):
+        import tempfile
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as folder:
+            root=a.Path(folder)
+            Image.new('RGB',(12,12)).save(root/'lin-17161.png')
+            with patch.object(a,'picture') as create, patch.object(a.Path,'write_bytes') as write:
+                a.still(4,'',17161,'lin',root)
+                create.assert_not_called()
+                write.assert_called_once_with((root/'lin-17161.png').read_bytes())
+
+    def test_trim(self):
+        import tempfile
+        import wave
+        quiet = bytes(24000)
+        voice = b'\x12\x20'*2400
+        with tempfile.TemporaryDirectory() as folder, patch.object(a.subprocess,'check_output') as read:
+            target = folder+'/voice.wav'
+            read.return_value = quiet+voice+quiet+voice+quiet
+            self.assertAlmostEqual(a.trim_voice('clip',target),0.90)
+            with wave.open(target) as f:
+                self.assertIn(voice+quiet+voice,f.readframes(f.getnframes()))
+            read.return_value = quiet
+            with self.assertRaises(ValueError):
+                a.trim_voice('empty',target)
