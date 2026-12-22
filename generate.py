@@ -332,11 +332,12 @@ def internet_archive_video_search(query, required, used_assets):
                 continue
             if not tags_ok(title, required):
                 continue
+            license_path = urllib.parse.urlparse(license_url).path.lower()
             permissive = (
-                "creativecommons.org/publicdomain/" in license_url
-                or "creativecommons.org/zero/" in license_url
-                or "creativecommons.org/licenses/by/" in license_url
-                or "creativecommons.org/licenses/by-sa/" in license_url
+                "/publicdomain/" in license_path
+                or "/zero/" in license_path
+                or bool(re.search(r"/licenses/by/(?:[0-9.]+)(?:/|$)", license_path))
+                or bool(re.search(r"/licenses/by-sa/(?:[0-9.]+)(?:/|$)", license_path))
             )
             if not permissive:
                 log(f"Internet Archive skipped: no approved commercial-use license | {title[:90]}")
