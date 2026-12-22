@@ -1,5 +1,7 @@
 """凡尘仙骨 V11.1 B 试播。python anime_v11.py 1 [--offline]"""
 import argparse
+import tempfile
+import motion_v114 as motion
 import base64
 import json
 import math
@@ -397,6 +399,8 @@ def main(ep,offline):
     plan = shot_plan(ep)
     print(f'V{VERSION} episode {ep}',flush=True)
     Path('panels.json').write_text(json.dumps(plan,indent=2))
+    Path('motion.json').write_text(json.dumps(dict(
+        layers=motion.LAYERS if ep==1 else {},fps=25,ambient='rain',audio='synthesized'),indent=2))
     durations = []
     images = FreeImages()
     w,h = (180,320) if offline else (1080,1920)
@@ -444,9 +448,17 @@ def main(ep,offline):
         if plan[i][0] in PORTRAITS and any(x[0]==plan[i][0] for x in plan[:i]):
             z = '0.20+('+z+')'
         vf = scale+f",zoompan=z='{z}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={w}x{h}:fps=25"
-        ff('-i',source,'-i',f'{i}.wav','-map','0:v','-map','1:a','-vf',vf,
-           '-af','aresample=48000,apad','-ac','1','-t',duration,'-pix_fmt','yuv420p',
-           '-c:v','libx264','-preset','veryfast','-c:a','pcm_s16le',f'{i}.mkv')
+        with tempfile.TemporaryDirectory() as folder:
+            motion.frames_svg(folder,ep,i,frames,min(w,720),min(h,1280))
+            motion.foley(ep,i,frames)
+            graph = (f'[0:v]{vf},setsar=1[base];[2:v]scale={w}:{h},format=rgba[fx];'
+                     '[base][fx]overlay=shortest=1[v];'
+                     '[1:a]aresample=48000,apad[speech];'
+                     '[speech][3:a]amix=inputs=2:duration=shortest:normalize=0[a]')
+            ff('-i',source,'-i',f'{i}.wav','-framerate','25','-i',folder+'/%04d.svg',
+               '-i','effects.wav','-filter_complex',graph,'-map','[v]','-map','[a]',
+               '-ac','1','-t',duration,'-pix_fmt','yuv420p','-c:v','libx264',
+               '-preset','veryfast','-crf','19','-c:a','pcm_s16le',f'{i}.mkv')
         files.append(f"file '{i}.mkv'")
         subtitles.append(f'{i+1}\n{stamp(pos)} --> {stamp(pos+frames)}\n{line}\n\n')
         pos += frames
