@@ -60,7 +60,7 @@ STORIES = [
 旁|禁地深处，千百个林辰睁开了眼。|endless rows of identical blue robed Lin clones opening glowing eyes"""]
 TITLES = ['雨夜重生', '第二条命', '影子的脚印']
 CAST = {'林':'Yunxi', '兄':'Yunyang', '旁':'Xiaoxiao', '替':'Yunjian'}
-VERSION = '11.1.1'
+VERSION = '11.2'
 STYLE = ('Chinese xianxia ink manhua, vertical panel, teal shadows, amber rim light, '
          'rainy night, sharp brushwork, central subject, clean unlettered illustration.')
 PORTRAITS = {
@@ -143,72 +143,88 @@ def trim_voice(source, target):
         out.writeframes(raw[2*start:2*end])
     return (end-start)/rate
 
-def still(i,prompt,seed,key,cache):
+class FreeImages:
+    """Only Cloudflare Free and on-runner inference. Never route to Ark."""
+    def __init__(self):
+        self.remote = bool(os.getenv('CLOUDFLARE_ACCOUNT_ID','').strip()
+                           and os.getenv('CLOUDFLARE_API_TOKEN','').strip()
+                           and os.getenv('LOCAL_ONLY') != 'true')
+        self.pipe = None
+        self.sources = {}
+
+    def render(self, prompt, path, seed):
+        if self.remote:
+            try:
+                picture(prompt,path)
+                self.sources[path.name] = 'cloudflare-flux'
+                return
+            except (RuntimeError, urllib.error.URLError, TimeoutError, OSError, ValueError,
+                    KeyError, TypeError) as exc:
+                # Only provider-generated diagnostic labels may be logged.
+                detail = str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__
+                if 'category=content' in detail:
+                    raise
+                print(f'::warning::{detail}. Using local SD for remaining panels.',flush=True)
+                self.remote = False
+        if self.pipe is None:
+            self.pipe = local_pipeline()
+        import torch
+        with torch.inference_mode():
+            result = self.pipe('anime illustration, Chinese fantasy comic, '+prompt,
+                height=640,width=384,num_inference_steps=5,guidance_scale=1.0,
+                generator=torch.Generator(device='cpu').manual_seed(seed))
+        if result.nsfw_content_detected and result.nsfw_content_detected[0]:
+            raise RuntimeError('Panel rejected by local image filter')
+        result.images[0].save(path,format='PNG')
+        self.sources[path.name] = 'local-sd15-lcm'
+
+
+def local_pipeline():
+    import sys
+    print('Loading on-runner Stable Diffusion 1.5 + LCM, no hosted inference',flush=True)
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        run(sys.executable,'-m','pip','install','-q','--index-url',
+            'https://download.pytorch.org/whl/cpu','torch==2.7.1+cpu')
+        run(sys.executable,'-m','pip','install','-q','diffusers==0.35.1',
+            'transformers==4.55.4','accelerate==1.10.1','peft==0.17.1',
+            'huggingface-hub==0.34.4','safetensors==0.6.2','numpy==1.26.4')
+    os.environ['HF_HUB_DISABLE_XET']='1'
+    os.environ['HF_HUB_DOWNLOAD_TIMEOUT']='180'
+    import torch
+    from diffusers import StableDiffusionPipeline, LCMScheduler
+    torch.set_num_threads(min(4,os.cpu_count() or 2))
+    pipe = StableDiffusionPipeline.from_pretrained(
+        'stable-diffusion-v1-5/stable-diffusion-v1-5',use_safetensors=True,
+        torch_dtype=torch.float32)
+    pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
+    pipe.load_lora_weights('latent-consistency/lcm-lora-sdv1-5',
+                           weight_name='pytorch_lora_weights.safetensors',use_safetensors=True)
+    pipe.fuse_lora()
+    pipe.set_progress_bar_config(disable=True)
+    return pipe
+
+
+def still(i,prompt,seed,key,cache,images=None):
+    if images is None:
+        images = FreeImages()
     dest = Path(f'{i}.png')
     if key == 'insert':
-        picture(prompt,dest)
+        images.render(prompt,dest,seed)
         return
     from PIL import Image
     asset = cache / f'{key}-{seed}.png'
     if not asset.exists():
-        picture(prompt,asset)
+        images.render(prompt,asset,seed)
+    images.sources[dest.name] = images.sources.get(asset.name,'portrait-cache')
     with Image.open(asset) as im:
         im.verify()
     dest.write_bytes(asset.read_bytes())
-
-ARK = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks'
 
 def request(url, token, data=None):
     req = urllib.request.Request(url, None if data is None else json.dumps(data).encode(),
         {'Authorization':'Bearer '+token,'Content-Type':'application/json'})
     with urllib.request.urlopen(req, timeout=150) as res:
         return res.read()
-
-def budget():
-    costs = [int(os.environ[k]) for k in ('VIDEO_MAX_FEN','OTHER_MAX_FEN')]
-    if min(costs) < 0 or not 0 < costs[0] <= sum(costs) <= 500:
-        raise ValueError('每集总预算须在500分以内，视频费用必须为正')
-    return sum(costs)
-
-def action(ep, prompt):
-    # Explicit recovery only polls an existing task. Never retry a POST.
-    task = os.getenv('RECOVER_TASK','').strip()
-    if not task and os.getenv('PAID') != 'true':
-        return None
-    token = os.environ['ARK_API_KEY'].strip()
-    if not token:
-        raise ValueError('Missing ARK_API_KEY')
-    if not task:
-        total = budget()
-        model = os.environ['VIDEO_MODEL'].strip()
-        if not model or os.environ['GITHUB_REF'] != 'refs/heads/main':
-            raise ValueError('Check VIDEO_MODEL and main branch')
-        payload = dict(model=model, duration=5, ratio='9:16', resolution='720p',
-                       content=[dict(type='text',text=prompt+' Fast continuous action, single shot.')])
-        # Atomic one-time reservation across runs. Fail closed on any GitHub error.
-        ref = f'refs/tags/v11-budget-ep{ep}'
-        request('https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/refs',
-                os.environ['GH_TOKEN'], dict(ref=ref,sha=os.environ['GITHUB_SHA']))
-        print('Reserved',ref,total,'fen. No automatic resubmission.',flush=True)
-        task = json.loads(request(ARK, token, payload))['id']
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',task):
-        raise ValueError('Invalid task id')
-    Path('task.txt').write_text(task)
-    for _ in range(90):
-        info = json.loads(request(ARK+'/'+task,token))
-        if info['status']=='succeeded':
-            url = info['content']['video_url']
-            if not url.startswith('https://'):
-                raise ValueError('Expected HTTPS')
-            with urllib.request.urlopen(url,timeout=120) as res:
-                Path('action.mp4').write_bytes(res.read())
-            if probe('action.mp4') < 4.8:
-                raise ValueError('Short clip')
-            return 'action.mp4'
-        if info['status'] in ('failed','cancelled','expired'):
-            raise RuntimeError('Task failed')
-        time.sleep(10)
-    raise TimeoutError('Recover with task id')
 
 def run(*args):
     subprocess.run(args,check=True,timeout=240)
@@ -279,9 +295,10 @@ def main(ep,offline):
     print(f'V{VERSION} episode {ep}',flush=True)
     Path('panels.json').write_text(json.dumps(plan,indent=2))
     durations = []
+    images = FreeImages()
     w,h = (180,320) if offline else (1080,1920)
     Path('story.txt').write_text(TITLES[ep-1]+'\n'+STORIES[ep-1])
-    # Complete still images and voices before any paid request.
+    # Free-only pilot renders stills and voices without a video API.
     for i,(who,line,scene) in enumerate(shots):
         print('Shot',i+1,who,line,flush=True)
         if offline:
@@ -289,7 +306,9 @@ def main(ep,offline):
             ff('-f','lavfi','-i',f'sine=frequency={300+i*20}:duration=0.6',f'{i}.mp3')
         else:
             key,prompt,seed = plan[i]
-            still(i,prompt,seed,key,cache)
+            still(i,prompt,seed,key,cache,images)
+            print('Image source:',images.sources[f'{i}.png'],flush=True)
+            Path('sources.json').write_text(json.dumps(images.sources,indent=2))
             for attempt in range(2):
                 try:
                     run('edge-tts','--voice','zh-CN-'+CAST[who]+'Neural','--text',line,
@@ -300,32 +319,19 @@ def main(ep,offline):
                     if attempt: raise
                     time.sleep(3)
         durations.append(trim_voice(f'{i}.mp3',f'{i}.wav'))
-    movie = None
-    if not offline:
-        try:
-            movie = action(ep,shots[0][2]+". "+STYLE)
-        except Exception as error:
-            print('::warning::Action unavailable, using still. Check reservation and billing before recovery.',
-                  type(error).__name__,getattr(error,'code',''))
     pos = 0
     subtitles,files = [],[]
     for i,(_,line,_) in enumerate(shots):
         gap = 0.42 if i==len(shots)-1 else (0.24 if i==len(shots)-2 else 0.12)
         frames = math.ceil((durations[i]+gap)*25)
-        if i==0 and movie:
-            frames = max(125,frames)
         duration = str(frames/25)
         scale = f'scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1'
-        if i==0 and movie:
-            source = movie
-            vf = scale+',fps=25,tpad=stop_mode=clone:stop_duration='+duration
-        else:
-            source = f'{i}.png'
-            z = ['1+0.14*on/'+str(frames),'1.14-0.14*on/'+str(frames),'1.12'][i%3]
-            x = '(iw-iw/zoom)*'+('on/'+str(frames) if i%3==2 else '0.5')
-            if plan[i][0] in PORTRAITS and any(x[0]==plan[i][0] for x in plan[:i]):
-                z = '0.20+('+z+')'
-            vf = scale+f",zoompan=z='{z}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={w}x{h}:fps=25"
+        source = f'{i}.png'
+        z = ['1+0.14*on/'+str(frames),'1.14-0.14*on/'+str(frames),'1.12'][i%3]
+        x = '(iw-iw/zoom)*'+('on/'+str(frames) if i%3==2 else '0.5')
+        if plan[i][0] in PORTRAITS and any(x[0]==plan[i][0] for x in plan[:i]):
+            z = '0.20+('+z+')'
+        vf = scale+f",zoompan=z='{z}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={w}x{h}:fps=25"
         ff('-i',source,'-i',f'{i}.wav','-map','0:v','-map','1:a','-vf',vf,
            '-af','aresample=48000,apad','-ac','1','-t',duration,'-pix_fmt','yuv420p',
            '-c:v','libx264','-preset','veryfast','-c:a','pcm_s16le',f'{i}.mkv')
@@ -339,9 +345,9 @@ def main(ep,offline):
        '-c:v','libx264','-preset','veryfast','-crf','19','-c:a','aac','-movflags','+faststart','check.mp4')
     if abs(probe('check.mp4')-pos/25)>0.15:
         raise ValueError('Timeline mismatch')
-    print(f'V{VERSION} {pos/25:.2f}s, {len(files)} shots, paid intro used: {bool(movie)}')
+    print(f'V{VERSION} {pos/25:.2f}s, {len(files)} shots, free-only')
     Path('result.json').write_text(json.dumps(dict(version=VERSION,episode=ep,seconds=pos/25,
-        offline=offline,video_intro=bool(movie),shots=len(files))))
+        offline=offline,video_intro=False,shots=len(files))))
     Path('check.mp4').replace(f'EP{ep}.mp4')
 
 if __name__=='__main__':
