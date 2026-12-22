@@ -225,21 +225,37 @@ def picture(prompt, path):
     account = os.environ['CLOUDFLARE_ACCOUNT_ID'].strip()
     url = f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
     # Portrait IDs belong to our local cache only. Use the V11 request schema.
-    try:
-        raw = request(url, os.environ['CLOUDFLARE_API_TOKEN'].strip(), {'prompt':prompt})
-    except urllib.error.HTTPError as exc:
-        # Never log headers, account URL or raw provider response.
-        code, reason = 'unknown', 'unspecified'
+    for attempt in range(2):
         try:
-            data = json.loads(exc.read(8192))
-            item = data['errors'][0]
-            code = str(int(item['code']))
-            message = str(item.get('message','')).lower()
-            reason = next((word for word in ('quota','limit','authentication','permission',
-                'schema','validation','prompt','content','model','billing') if word in message),reason)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
-            pass
-        raise RuntimeError(f'Cloudflare {path}: HTTP {exc.code}, code={code}, category={reason}') from None
+            raw = request(url, os.environ['CLOUDFLARE_API_TOKEN'].strip(), {'prompt':prompt})
+            break
+        except urllib.error.HTTPError as exc:
+            # Extract only predefined labels, never raw response text or credentials.
+            code, reason = 'unknown', 'unspecified'
+            try:
+                data = json.loads(exc.read(8192))
+                item = data['errors'][0]
+                code = str(int(item['code']))
+                message = str(item.get('message','')).lower()
+                if any(t in message for t in ('free allocation','per day','daily','neurons','free tier')):
+                    reason = 'daily-allocation'
+                elif any(t in message for t in ('billing','balance','quota','upgrade','credit')):
+                    reason = 'quota-or-billing'
+                elif any(t in message for t in ('rate limit','too many requests','requests per','throttl')):
+                    reason = 'rate-limit'
+                else:
+                    reason = next((word for word in ('authentication','permission','schema',
+                        'validation','prompt','content','model','capacity','limit') if word in message),reason)
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+                pass
+            detail = f'Cloudflare {path}: HTTP {exc.code}, code={code}, category={reason}'
+            delay = (exc.headers or {}).get('Retry-After','30')
+            if (attempt == 0 and exc.code == 429 and reason == 'rate-limit'
+                    and re.fullmatch(r'[0-9]{1,3}',delay) and int(delay) <= 120):
+                print(detail,'waiting before one retry',flush=True)
+                time.sleep(max(5,int(delay)))
+                continue
+            raise RuntimeError(detail) from None
     if raw.lstrip().startswith(b'{'):
         raw = base64.b64decode(json.loads(raw)['result']['image'].split(',')[-1])
     Path(path).write_bytes(raw)
