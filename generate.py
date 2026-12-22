@@ -55,8 +55,8 @@ def clean_script(s):
     s=str(s or "").replace("**","").replace("`","").strip()
     # Strip model-added production notes and headings; retain spoken narration.
     s=re.sub(r"^(?:创作步骤|制作思路|分镜说明|旁白|口播稿)[:：][^。！？]*[。！？]","",s)
-    s=re.sub(r"^#+[^\\n]*\\n?","",s)
-    s=re.sub(r"\\s+","",s)
+    s=re.sub(r"^#+[^\n]*\n?","",s)
+    s=re.sub(r"\s+","",s)
     # Target a short-form narration and cut at a sentence boundary.
     if len(s)>260:
         kept=""
