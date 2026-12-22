@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.7
+# Douyin AI Auto Video V6.8
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -36,7 +36,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.7] {msg}", flush=True)
+def log(msg): print(f"[V6.8] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -109,7 +109,11 @@ def make_story(topic):
     log("Doubao unavailable; using curated fallback narration")
     return fallback
 def generate_cloudflare_image(topic, segment, path):
-    """Generate a documentary still using Cloudflare Workers AI; no paid Ark fallback."""
+    """Generate a documentary still using Cloudflare Workers AI.
+
+    Workers AI image models may return either raw image bytes or JSON with
+    result.image containing a base64-encoded JPEG/PNG. Handle both formats.
+    """
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         log("Cloudflare credentials missing; skip AI image generation")
         return False
@@ -129,7 +133,7 @@ def generate_cloudflare_image(topic, segment, path):
         headers={
             "Content-Type": "application/json",
             "Authorization": "Bearer " + CF_API_TOKEN,
-            "Accept": "image/png"
+            "Accept": "image/png, image/jpeg, application/json"
         },
         method="POST"
     )
@@ -137,18 +141,52 @@ def generate_cloudflare_image(topic, segment, path):
         try:
             log(f"Cloudflare Workers AI request {attempt+1}/2 model={CF_IMAGE_MODEL}")
             with urllib.request.urlopen(req, timeout=180) as response:
-                data = response.read()
+                raw = response.read()
                 content_type = response.headers.get("Content-Type", "").lower()
-            if "application/json" in content_type:
+
+            image_bytes = raw
+            # Flux Schnell commonly returns JSON: {"result":{"image":"<base64>"}}
+            # Some model/API versions instead return the image bytes directly.
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = None
+
+            if isinstance(parsed, dict):
+                if parsed.get("success") is False or parsed.get("errors"):
+                    errors = parsed.get("errors") or parsed.get("messages") or []
+                    raise RuntimeError("Cloudflare API error: " + str(errors)[:350])
+                result = parsed.get("result") or {}
+                encoded = result.get("image") if isinstance(result, dict) else None
+                if not encoded:
+                    encoded = parsed.get("image")
+                if not isinstance(encoded, str) or not encoded.strip():
+                    raise RuntimeError("Cloudflare JSON response did not contain result.image")
+                encoded = encoded.strip()
+                if encoded.startswith("data:") and "," in encoded:
+                    encoded = encoded.split(",", 1)[1]
                 try:
-                    detail = json.loads(data.decode("utf-8", "ignore"))
-                except Exception:
-                    detail = {"error": data[:400].decode("utf-8", "ignore")}
-                raise RuntimeError("Cloudflare returned JSON instead of image: " + str(detail)[:500])
-            if len(data) < 10000:
-                raise RuntimeError(f"Cloudflare image response too small: {len(data)} bytes")
-            Path(path).write_bytes(data)
-            log(f"Cloudflare image saved: {len(data)} bytes")
+                    image_bytes = base64.b64decode(encoded, validate=True)
+                except Exception as decode_error:
+                    raise RuntimeError(f"Cloudflare result.image base64 decode failed: {decode_error}")
+
+            if len(image_bytes) < 10000:
+                raise RuntimeError(f"Cloudflare image response too small: {len(image_bytes)} bytes")
+
+            # Verify that the decoded payload is a real image before saving it.
+            from PIL import Image
+            import io
+            try:
+                with Image.open(io.BytesIO(image_bytes)) as im:
+                    im.verify()
+                    image_format = (im.format or "").upper()
+            except Exception as image_error:
+                raise RuntimeError(f"Cloudflare returned invalid image data: {image_error}")
+            if image_format not in ("JPEG", "PNG", "WEBP"):
+                raise RuntimeError(f"Unsupported Cloudflare image format: {image_format}")
+
+            Path(path).write_bytes(image_bytes)
+            log(f"Cloudflare image saved: format={image_format}, bytes={len(image_bytes)}")
             return True
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")[:500]
@@ -309,19 +347,19 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V6.7 AI-first semantic scene plan: {n} narration segments")
+    log(f"V6.8 AI-first semantic scene plan: {n} narration segments")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
         log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
-        ai_image=job/f"seedream_{i:02}.png"
+        ai_image=job/f"cloudflare_{i:02}.png"
         generated=generate_cloudflare_image(topic,segment,ai_image)
         found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
         if generated:
             digest=asset_digest(ai_image)
             if digest in used_hashes:
-                log("Duplicate Seedream image bytes detected; retrying via stock fallback")
+                log("Duplicate Cloudflare image bytes detected; retrying via stock fallback")
                 generated=False
                 found=pixabay_search(query,required,used_assets) if query and required else []
             else:
@@ -391,7 +429,7 @@ def make_video(topic,script,stamp):
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.7: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.8: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
