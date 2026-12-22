@@ -12,8 +12,10 @@ jobs:
     timeout-minutes: 55
 
     steps:
-      - name: Checkout selected branch
+      - name: Checkout V8.0 code
         uses: actions/checkout@v4
+        with:
+          ref: v8.0-content-intelligence
 
       - name: Setup Python
         uses: actions/setup-python@v5
