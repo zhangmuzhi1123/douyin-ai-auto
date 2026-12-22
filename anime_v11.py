@@ -60,16 +60,16 @@ STORIES = [
 旁|禁地深处，千百个林辰睁开了眼。|endless rows of identical blue robed Lin clones opening glowing eyes"""]
 TITLES = ['雨夜重生', '第二条命', '影子的脚印']
 CAST = {'林':'Yunxi', '兄':'Yunyang', '旁':'Xiaoxiao', '替':'Yunjian'}
-VERSION = '11.3'
+VERSION = '11.4'
 STYLE = ('Chinese xianxia ink manhua, vertical panel, teal shadows, amber rim light, '
          'rainy night, sharp brushwork, central subject, clean unlettered illustration.')
 PORTRAITS = {
-    'lin': ('Ancient Chinese male swordsman in layered navy hanfu, youthful angular face, '
-            'long black hair in high ponytail, red ribbon, blue silk crossed collar, '
-            'alert gaze right, chest up, head centered, temple gate in soft focus. ', 17161),
-    'shen': ('Ancient Chinese male swordsman in white silk hanfu, clean shaven, sharp masculine jawline, '
+    'lin': ('1boy, solo, male swordsman, strong jaw, thick black brows, determined dark eyes, '
+            'black ponytail, red ribbon, ancient Chinese navy hanfu, high blue silk collar, '
+            'medium portrait, looking right, night, blue rim light. ', 17161),
+    'shen': ('1man, solo, male swordsman, sharp angular chin, ancient Chinese white silk hanfu, gold trim, '
              'narrow eyes, black topknot under small silver crown, white robes with black trim, '
-             'cold gaze left, chest up, head centered, dark doorway behind him. ', 28272)
+             'looking left, medium portrait, dark doorway. ', 28272)
 }
 # One subject per insert. Only actual portrait shots include the actor description.
 PANELS = [
@@ -144,7 +144,31 @@ def trim_voice(source, target):
     return (end-start)/rate
 
 DREAM = 'Lykon/dreamshaper-8'
-HF_DIR = Path(__file__).resolve().parent / '.hf-v113'
+HF_DIR = Path(__file__).resolve().parent / '.hf-v114'
+
+
+# SD1.5-compatible, public model repositories. Load only safetensors.
+CANDIDATES = ('andite/anything-v4.0','Linaqruf/anything-v3.0',
+              'stablediffusionapi/anything-v5','hakurei/waifu-diffusion',
+              'stablediffusionapi/meinamix-meina-v11',DREAM)
+
+def select_unet(api):
+    for repo in CANDIDATES:
+        try:
+            info = api.model_info(repo)
+            license_id = (info.card_data or {}).get('license','unspecified')
+            print('Model:',repo,'license:',license_id,'revision:',info.sha,flush=True)
+            if license_id not in ('creativeml-openrail-m','openrail','openrail++','apache-2.0'):
+                continue
+            files = {f.rfilename for f in info.siblings}
+            weights = next((f for f in ('unet/diffusion_pytorch_model.fp16.safetensors',
+                              'unet/diffusion_pytorch_model.safetensors') if f in files),None)
+            if weights:
+                return repo,info.sha,license_id,weights
+            print('No separate safetensors UNet',repo,flush=True)
+        except Exception as exc:
+            print('Skipping unavailable model',repo,type(exc).__name__,flush=True)
+    raise ValueError('No eligible model')
 
 
 def prepare_art():
@@ -162,25 +186,34 @@ def prepare_art():
             api = HfApi(token=False)
     else:
         print('::warning::HF_TOKEN missing, public download only')
-    info = api.model_info(DREAM)
-    license_id = (info.card_data or {}).get('license','unspecified')
-    print('Model:',DREAM,'license:',license_id,'revision:',info.sha,flush=True)
-    if license_id not in ('creativeml-openrail-m','openrail','openrail++','apache-2.0'):
-        raise ValueError('Review model license before download')
-    files = {f.rfilename for f in info.siblings}
-    weights = next(f for f in ('unet/diffusion_pytorch_model.fp16.safetensors',
-                            'unet/diffusion_pytorch_model.safetensors') if f in files)
+    repo,revision,license_id,weights = select_unet(api)
     for filename in ('unet/config.json',weights):
-        hf_hub_download(DREAM,filename,revision=info.sha,local_dir=HF_DIR,token=token)
-    (HF_DIR/'ready.json').write_text(json.dumps(dict(model=DREAM,revision=info.sha,
+        hf_hub_download(repo,filename,revision=revision,local_dir=HF_DIR,token=token)
+    (HF_DIR/'ready.json').write_text(json.dumps(dict(model=repo,revision=revision,
         license=license_id,variant='fp16' if '.fp16.' in weights else None)))
-    print('DreamShaper weights ready',flush=True)
+    print(repo,'weights ready',flush=True)
 
 
 def local_prompt(prompt):
     subject = prompt.split('Chinese xianxia')[0].split('. Tight framing')[0]
-    return ('Chinese wuxia manhua, '+subject+
-            ', atmospheric night rain, teal and gold, ink linework, cel shading, dramatic light')
+    return ('anime screencap, '+subject+
+            ', wuxia, atmospheric rain, teal and gold, ink lines, cel shading, dramatic light')
+
+
+# Reuse background plates and actor portraits. Animated foregrounds carry the action.
+PLATES = {0:'Thunderclouds over dark jagged mountain peaks, golden lightning, night sky',
+          3:'Ancient Chinese wooden belfry, empty beams, misty mountains in distance',
+          6:'Dark wooden temple steps, wet courtyard at night, paper lanterns',
+          14:'Huge open temple doorway at night, strong backlight through fog, full moon'}
+REUSE = {1:0,2:0,5:0,9:7,10:6,11:0,12:0,13:0}
+def shot_plan(ep):
+    plan = [panel(ep,i) for i in range(len(PANELS[ep-1]))]
+    if ep == 1:
+        for i,prompt in PLATES.items():
+            plan[i] = ('insert',prompt+'. '+STYLE,plan[i][2])
+        for i,src in REUSE.items():
+            plan[i] = plan[src]
+    return plan
 
 
 class RejectedPanel(Exception):
@@ -227,7 +260,7 @@ class FreeImages:
         import torch
         with torch.inference_mode():
             result = self.pipe(local_prompt(prompt),
-                negative_prompt='modern fashion, streetwear, hoodie, sneakers, city, logo, letters, watermark, blurry, deformed, extra fingers, photo',
+                negative_prompt='girl, woman, lipstick, modern fashion, streetwear, hoodie, sneakers, city, logo, letters, watermark, blurry, deformed, extra fingers, photo',
                 height=576,width=384,num_inference_steps=4,guidance_scale=1.7,
                 generator=torch.Generator(device='cpu').manual_seed(seed))
         if result.nsfw_content_detected and result.nsfw_content_detected[0]:
@@ -261,7 +294,7 @@ def local_pipeline():
             pipe.unet = UNet2DConditionModel.from_pretrained(
                 str(HF_DIR/'unet'),variant=meta['variant'],use_safetensors=True,
                 local_files_only=True,torch_dtype=torch.float32)
-            pipe.art_model = 'dreamshaper8-unet-lcm'
+            pipe.art_model = meta['model']+' + LCM'
             Path('model.json').write_text(json.dumps(meta,indent=2))
         except (OSError,RuntimeError,ValueError) as exc:
             print('::warning::Using base SD UNet:',type(exc).__name__)
@@ -353,7 +386,7 @@ def stamp(frame):
     return f'00:{seconds//60:02}:{seconds%60:02},{ms:03}'
 
 def main(ep,offline):
-    cache = Path('.cast-v113').resolve()
+    cache = Path('.cast-v114').resolve()
     if not offline:
         cache.mkdir(exist_ok=True)
     folder = Path('offline' if offline else 'output') / f'v11-ep{ep}'
@@ -361,7 +394,7 @@ def main(ep,offline):
     os.chdir(folder)
     shots = [s.split('|') for s in STORIES[ep-1].splitlines()]
     assert len(shots)==len(PANELS[ep-1])==15
-    plan = [panel(ep,i) for i in range(len(shots))]
+    plan = shot_plan(ep)
     print(f'V{VERSION} episode {ep}',flush=True)
     Path('panels.json').write_text(json.dumps(plan,indent=2))
     durations = []
@@ -377,7 +410,11 @@ def main(ep,offline):
         else:
             key,prompt,seed = plan[i]
             try:
-                still(i,prompt,seed,key,cache,images)
+                if ep == 1 and i in REUSE and images.sources[f'{REUSE[i]}.png'] != 'review-card':
+                    Path(f'{i}.png').write_bytes(Path(f'{REUSE[i]}.png').read_bytes())
+                    images.sources[f'{i}.png'] = f'plate-{REUSE[i]+1}'
+                else:
+                    still(i,prompt,seed,key,cache,images)
             except RejectedPanel:
                 print(f'::warning::Shot {i+1} filtered. Using chapter card, review required.',flush=True)
                 intertitle(ep,i)
@@ -432,7 +469,7 @@ if __name__=='__main__':
         try:
             prepare_art()
         except Exception as exc:
-            print('::warning::DreamShaper download not ready, using SD 1.5:',type(exc).__name__)
+            print('::warning::UNet download not ready, using SD 1.5:',type(exc).__name__)
         sys.exit(0)
     parser = argparse.ArgumentParser()
     parser.add_argument('episode',type=int,choices=[1,2,3])
