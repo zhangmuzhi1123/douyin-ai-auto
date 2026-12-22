@@ -61,8 +61,10 @@ def seal(t,u):
         out+=f'<polyline transform="translate({n*174-87} 0)" points="{" ".join(pts)}" stroke="#fff4af" fill="none" stroke-width="9" stroke-linecap="round"/>'
     return out+'</g>'
 
-def foreground(ep,i,t,u):
+def foreground(ep,i,t,u,shadow=False):
     s=rect('url(#shade)',.88)
+    if shadow:
+        s+=visitor(t,i==9)
     if ep==1 and i in (0,5):
         x=350+85*sin(t*2)
         s+=glow(x,568,336+35*sin(t*6))
@@ -104,9 +106,9 @@ def foreground(ep,i,t,u):
             s+=f'<path stroke="#c4eaff" stroke-width="{depth+1}" fill="none" opacity="{.27-depth*.04}" d="{" ".join(strokes)}"/>'
     return s
 
-def frames_svg(folder,ep,i,count,w,h):
+def frames_svg(folder,ep,i,count,w,h,shadow=False):
     for n in range(count):
-        body=foreground(ep,i,n/25,n/count)
+        body=foreground(ep,i,n/25,n/count,shadow)
         (Path(folder)/f'{n:04}.svg').write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 720 1280">{DEFS}{body}</svg>')
 
@@ -137,3 +139,31 @@ def foley(ep,i,count):
     with wave.open('effects.wav','wb') as f:
         f.setparams((1,2,48000,0,'NONE','NONE'))
         f.writeframes((audio*32767).astype('<i2').tobytes())
+
+def visitor(t,close):
+    """A backlit visitor in white robes, hair and ties moving independently."""
+    swing=19*sin(4*t)+9*sin(7*t)
+    scale=1.22 if close else 1
+    return f'''<g transform="translate(360 460) scale({scale}) translate(-360 -460)">
+    <path d="M350 196Q236 209 269 384Q263 510 {86+swing} 742Q198 708 304 510L495 1005Q641 697 468 431Q475 189 350 196Z" fill="#071424"/>
+    <path d="M384 282 Q538 {310+swing} 585 554 T800 {760+swing}" fill="none" stroke="#142539" stroke-width="22"/>
+    <path d="M352 214Q482 198 {544+swing} 394T760 {612+swing}" fill="none" stroke="#081729" stroke-width="6"/>
+    <path d="M317 406L313 521 371 658 425 510 401 382Z" fill="#0b2032"/>
+    <path d="M296 478L114 589 4 801 -80 1470H826L642 698 583 562 414 470 360 631Z" fill="#8dabad" stroke="#12293a" stroke-width="5"/>
+    <path d="M154 584L299 485 335 589 176 786 94 1155 94 804Z M420 490L576 572 640 721 583 681 625 967 530 830Z" fill="#d0dbcf"/>
+    <path d="M156 617L71 732 178 655 76 1128 248 749 209 1383 100 1402 107 822Z M538 630L665 836 571 730 652 1113 491 784Z" fill="#47667b"/>
+    <path d="M276 458L375 646 333 720 187 547Z" fill="#173549" stroke="#e2bd77" stroke-width="6"/>
+    <path d="M452 469L195 994 289 955 539 528Z" fill="#112c40" stroke="#d9bb76" stroke-width="6"/>
+    <path d="M458 490L246 930M287 518L344 634" stroke="#6b8895" stroke-width="7"/>
+    <path d="M180 895L550 930 551 1034 161 989Z" fill="#102438" stroke="#c7ad76" stroke-width="5"/>
+    <path d="M355 910L399 964 349 1012 301 953Z" fill="url(#bronze)"/>
+    <path d="M294 272L280 370 302 431 342 470 391 427 435 330 394 256Z" fill="#172534" stroke="#a18a6c" stroke-width="4"/>
+    <path d="M281 370L304 350 320 369 301 393 339 396 333 418 313 419 348 462 307 436Z" fill="#624f4d"/>
+    <path d="M273 382L268 278 Q287 170 382 201Q481 225 455 350L421 510 437 695 384 536 407 355 389 268 346 351 368 255 306 344 322 294Z" fill="#071426"/>
+    <path d="M276 350L269 301Q271 215 354 207M379 213Q465 241 455 332" stroke="#91acba" stroke-width="4" fill="none"/>
+    <path d="M311 215L297 123 344 162 365 87 392 159 435 130 404 222Z" fill="url(#steel)" stroke="#edcb88" stroke-width="4"/>
+    <path d="M344 184L365 155 385 184 364 210Z" fill="#bd583b"/>
+    <path d="M309 242Q223 373 {253+swing} 632Q277 510 278 404T346 219Z" fill="#081729"/>
+    <path d="M282 354L308 359 302 365Z M338 362L381 350 360 364Z" fill="#ffc291"/>
+    <path d="M411 229Q515 {199+swing} 669 {337+swing}T771 322" stroke="#c9a767" stroke-width="6" fill="none"/>
+    </g>'''
