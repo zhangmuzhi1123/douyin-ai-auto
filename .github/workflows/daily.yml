@@ -1,4 +1,4 @@
-name: Douyin AI Auto Video V6.8
+name: Douyin AI Auto Video V6.9
 
 on:
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate V6.8 video
+      - name: Generate V6.9 video
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
