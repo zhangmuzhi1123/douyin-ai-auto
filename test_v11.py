@@ -130,3 +130,26 @@ class FreeRouteTests(unittest.TestCase):
         with patch.dict(sys.modules,{'torch':MagicMock()}),self.assertRaises(a.RejectedPanel):
             images.render('rain',a.Path('a.png'),42)
         images.pipe.return_value.images[0].save.assert_not_called()
+
+class HubTests(unittest.TestCase):
+    def test_period_costumes(self):
+        for actor in a.PORTRAITS.values():
+            self.assertIn('hanfu',a.local_prompt(actor[0]+a.STYLE))
+
+    def test_download_scope(self):
+        import sys,tempfile
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        hub=MagicMock()
+        info=SimpleNamespace(card_data={'license':'creativeml-openrail-m'},sha='abc',
+              siblings=[SimpleNamespace(rfilename='unet/diffusion_pytorch_model.safetensors')])
+        hub.HfApi.return_value.model_info.return_value=info
+        with tempfile.TemporaryDirectory() as d, patch.object(a,'HF_DIR',a.Path(d)), \
+             patch.dict(sys.modules,{'huggingface_hub':hub}),patch.dict(os.environ,HF_TOKEN='test-value'):
+            a.prepare_art()
+            self.assertNotIn('HF_TOKEN',os.environ)
+            self.assertNotIn('test-value',(a.HF_DIR/'ready.json').read_text())
+            self.assertEqual(hub.hf_hub_download.call_count,2)
+            for call in hub.hf_hub_download.call_args_list:
+                self.assertEqual(call.kwargs['revision'],'abc')
+                self.assertEqual(call.kwargs['token'],'test-value')
