@@ -1,8 +1,5 @@
 name: AI Manhua V11.3 A Free
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/anime-v11.yml']
   workflow_dispatch:
     inputs:
       episode:
@@ -21,11 +18,11 @@ on:
         default: true
 permissions: {}
 concurrency:
-  group: manhua-v11-${{ inputs.episode || '1' }}
+  group: manhua-v11-${{ inputs.episode }}
   cancel-in-progress: false
 jobs:
   pilot:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'e97779420690b6d3df007800976c75395b9d9f9c')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -52,17 +49,15 @@ jobs:
           HF_HUB_DISABLE_PROGRESS_BARS: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '180'
         run: python -u anime_v11.py --prepare-art
-      - name: Confirm DreamShaper is available for this test
-        run: test -f .hf-v113/ready.json
       - name: Reuse Lin and Shen portraits
         uses: actions/cache@v4
         with:
           path: .cast-v113
-          key: cast-v113-${{ hashFiles('.hf-v113/ready.json') }}-${{ inputs.local_only || github.event_name == 'push' }}-${{ inputs.cast_version || '1' }}
+          key: cast-v113-${{ hashFiles('.hf-v113/ready.json') }}-${{ inputs.local_only || github.event_name == 'push' }}-${{ inputs.cast_version }}
       - name: Render one episode
         env:
-          CAST_VERSION: ${{ inputs.cast_version || '1' }}
-          EP: ${{ inputs.episode || '1' }}
+          CAST_VERSION: ${{ inputs.cast_version }}
+          EP: ${{ inputs.episode }}
           LOCAL_ONLY: ${{ inputs.local_only || github.event_name == 'push' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ github.event_name == 'workflow_dispatch' && !inputs.local_only && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
           CLOUDFLARE_API_TOKEN: ${{ github.event_name == 'workflow_dispatch' && !inputs.local_only && secrets.CLOUDFLARE_API_TOKEN || '' }}
@@ -70,7 +65,7 @@ jobs:
       - name: Downloadable episode only
         uses: actions/upload-artifact@v4
         with:
-          name: EP${{ inputs.episode || '1' }}-V11.3-${{ github.run_attempt }}
+          name: EP${{ inputs.episode }}-V11.3-${{ github.run_attempt }}
           path: output/v11-*/EP*.mp4
           compression-level: 0
           if-no-files-found: error
@@ -78,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: materials-v113-ep${{ inputs.episode || '1' }}-${{ github.run_attempt }}
+          name: materials-v113-ep${{ inputs.episode }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
             output/v11-*/*.txt
