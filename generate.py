@@ -66,15 +66,23 @@ def clean_script(s):
             elif kept: break
         s=kept if len(kept)>=100 else s[:255]
     return s
-def make_story(topic):
+def make_story(topic, brief=None):
     fallback=FALLBACKS[topic]
     if not DOUBAO_KEY:
         log("DOUBAO_API_KEY missing; use curated fallback narration")
         return fallback
     # Plain text avoids JSON truncation and quoting failures in narration.
-    prompt=("你是中文科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
-            "不要JSON、标题、Markdown、创作步骤或解释。开头有吸引力，中间讲清楚知识点，结尾留一个思考。"
-            "围绕主题中真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。主题："+topic)
+    brief = brief or {}
+    brief_context = (
+        "本期栏目："+str(brief.get("series", ""))+"；"
+        "切入角度："+str(brief.get("angle", ""))+"；"
+        "开场钩子参考："+str(brief.get("hook", ""))+"；"
+        "结尾互动方向："+str(brief.get("cta", ""))+"。"
+    )
+    prompt=("你是中文短视频科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
+            "不要JSON、标题、Markdown、创作步骤或解释。前两句必须迅速建立好奇心，中间讲清楚一个具体知识点，结尾留下记忆点。"
+            "围绕真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。"
+            "不要照抄参考钩子，必须写成自然、原创的口播。栏目策划："+brief_context+"主题："+topic)
     payload={"model":DOUBAO_MODEL,"messages":[
         {"role":"system","content":"你擅长严谨、易懂、有画面感的中文纪录片旁白。"},
         {"role":"user","content":prompt}],
@@ -728,13 +736,23 @@ def make_card(topic,query,path):
     im.save(path)
 def main():
     random.seed()
-    topic=random.choice(TOPICS)["topic"]
-    log(f"Selected topic: {topic}")
-    script=make_story(topic)
+    from content_engine import select_topic, build_brief, save_package, record_publish
+    topic_names=[item["topic"] for item in TOPICS]
+    topic=select_topic(topic_names)
+    brief=build_brief(topic)
+    log(f"V8.0 selected topic: {topic}; series={brief['series']}; angle={brief['angle']}")
+    log(f"Content hook: {brief['hook']}")
+    script=make_story(topic,brief)
     log(f"Narration chars={len(script)}; preview={script[:55]}")
     stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
     out=make_video(topic,script,stamp)
-    (OUT/f"script_{stamp}.txt").write_text(f"{topic}\n\n{script}",encoding="utf-8")
+    (OUT/f"script_{stamp}.txt").write_text(f"{topic}\n栏目：{brief['series']}\n切入角度：{brief['angle']}\n\n{script}",encoding="utf-8")
+    package_path=save_package(brief,stamp)
+    record_publish(topic,stamp,package_path)
+    post_text=(f"{brief['title']}\n\n{brief['cta']}\n\n" + " ".join("#"+tag for tag in brief["hashtags"]))
+    (OUT/f"publish_{stamp}.txt").write_text(post_text,encoding="utf-8")
+    log(f"V8.0 content package saved: {package_path}")
+    log(f"V8.0 publish copy saved: output/publish_{stamp}.txt")
     log(f"SUCCESS {out}")
 if __name__=="__main__":
     main()
