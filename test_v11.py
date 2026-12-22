@@ -173,3 +173,11 @@ class MotionTests(unittest.TestCase):
                 layer=f(ep,i,.4,.1)
                 xml.fromstring('<svg>'+layer+'</svg>')
                 self.assertNotEqual(layer,f(ep,i,1,.8))
+
+    def test_visitor_fallback(self):
+        import xml.etree.ElementTree as xml
+        shot=a.motion.foreground(1,7,.4,.3,True)
+        xml.fromstring('<svg>'+shot+'</svg>')
+        self.assertIn(a.motion.visitor(.4,False),shot)
+        self.assertIn(a.motion.visitor(.4,True),a.motion.foreground(1,9,.4,.3,True))
+        self.assertNotIn(a.motion.visitor(.4,True),a.motion.foreground(1,9,.4,.3))
