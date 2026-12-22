@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.8
+# Douyin AI Auto Video V6.9
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -36,7 +36,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.8] {msg}", flush=True)
+def log(msg): print(f"[V6.9] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -71,20 +71,22 @@ def make_story(topic):
         log("DOUBAO_API_KEY missing; use curated fallback narration")
         return fallback
     # Plain text avoids JSON truncation and quoting failures in narration.
-    prompt=("你是中文科普纪录片编剧。只输出一段约200至240个汉字的中文口播旁白，"
-            "不要JSON、标题、Markdown或解释。开头有吸引力，中间有清晰知识点，结尾留一个思考。"
-            "必须围绕5个可拍摄的具体动物或自然主体展开；不要输出创作步骤、分镜说明或标题。不得编造具体研究结论、年份、数字或未证实的奇闻。主题："+topic)
+    prompt=("你是中文科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
+            "不要JSON、标题、Markdown、创作步骤或解释。开头有吸引力，中间讲清楚知识点，结尾留一个思考。"
+            "围绕主题中真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。主题："+topic)
     payload={"model":DOUBAO_MODEL,"messages":[
         {"role":"system","content":"你擅长严谨、易懂、有画面感的中文纪录片旁白。"},
         {"role":"user","content":prompt}],
-        "temperature":0.65,"max_tokens":1400}
+        "temperature":0.65,"max_tokens":5000}
     for attempt in range(2):
         started=time.time()
         try:
-            log(f"Doubao request {attempt+1}/2 model={DOUBAO_MODEL}")
+            log(f"Doubao request {attempt+1}/2 model={DOUBAO_MODEL} max_tokens=5000")
             data=post_json(DOUBAO_URL,payload,{"Content-Type":"application/json","Authorization":"Bearer "+DOUBAO_KEY},timeout=85)
             choice=data["choices"][0]
-            content=choice["message"].get("content") or ""
+            message=choice.get("message") or {}
+            content=message.get("content") or ""
+            log(f"Doubao response diagnostics: finish_reason={choice.get('finish_reason')} message_keys={list(message.keys())} content_type={type(content).__name__} usage={data.get('usage',{})}")
             if isinstance(content,list):
                 content="".join(str(v.get("text","")) for v in content if isinstance(v,dict))
             if not isinstance(content,str): raise ValueError("unexpected narration content type")
@@ -97,8 +99,9 @@ def make_story(topic):
                 content=obj.get("script","")
             script=clean_script(content)
             if len(script)<100 or not re.search(r"[\u4e00-\u9fff]",script):
+                log(f"Doubao unusable text: extracted_chars={len(script)}; reasoning_content_present={bool(message.get('reasoning_content'))}")
                 raise ValueError("model narration missing or too short; finish_reason="+str(choice.get("finish_reason")))
-            log(f"Doubao success in {time.time()-started:.1f}s; chars={len(script)}")
+            log(f"Doubao success in {time.time()-started:.1f}s; chars={len(script)}; finish_reason={choice.get('finish_reason')}")
             return script
         except urllib.error.HTTPError as e:
             body=e.read().decode("utf-8","ignore")[:350]
@@ -108,6 +111,40 @@ def make_story(topic):
         if attempt==0: time.sleep(3)
     log("Doubao unavailable; using curated fallback narration")
     return fallback
+def build_image_prompt(topic, segment, scene_query=None):
+    # Hard visual category constraints reduce cross-topic hallucinations.
+    subject = scene_query or ""
+    if topic == "宇宙深空探索":
+        subject = subject or "deep space astrophotography showing a distant galaxy, colorful nebula and stars"
+        rules = "ASTRONOMY ONLY: show outer space, galaxies, nebulae, stars, planets or real spacecraft. Absolutely no animals, people, forests, oceans, buildings, ruins, food or terrestrial wildlife."
+        style = "authentic space telescope astrophotography, scientifically plausible astronomical scene"
+    elif topic == "深海发光生物":
+        subject = subject or "bioluminescent deep sea jellyfish floating in the dark ocean"
+        rules = "DEEP OCEAN ONLY: underwater marine organisms and deep sea environment. Absolutely no land animals, savanna, forests, buildings, outer space, planets or astronomy."
+        style = "realistic underwater natural history photography, dark deep ocean, subtle blue bioluminescence"
+    elif topic == "远古文明遗迹":
+        subject = subject or "authentic ancient stone temple and archaeological ruins"
+        rules = "ARCHAEOLOGY ONLY: authentic ancient human-made stone structures, excavation sites, inscriptions or artifacts. Absolutely no modern construction machinery, wildlife close-ups, outer space, oceans or futuristic buildings."
+        style = "documentary archaeological photography, historically plausible weathered stone and excavation context"
+    else:
+        subject = subject or "wild animals in their natural habitat"
+        rules = "WILDLIFE ONLY: real wild animals in natural habitats. Absolutely no outer space, planets, ancient ruins, buildings, machinery, food markets or domestic pets."
+        style = "authentic wildlife documentary photography, natural behavior and habitat"
+    if scene_query:
+        subject = scene_query
+    return (
+        "Create ONE photorealistic vertical 9:16 documentary photograph. "
+        f"MAIN SUBJECT MUST BE: {subject}. "
+        f"TOPIC LOCK: {rules} "
+        f"VISUAL STYLE: {style}. "
+        f"Context from narration (use only if consistent with the required topic): {segment[:260]}. "
+        "The requested main subject must dominate the frame and be immediately recognizable. "
+        "Do not substitute a different subject or mix unrelated categories. One coherent real photographic moment, "
+        "natural lighting, realistic details, professional documentary composition. "
+        "No text, captions, logos, watermark, collage, cartoon, illustration, CGI, 3D render or diagram."
+    )
+
+
 def generate_cloudflare_image(topic, segment, path):
     """Generate a documentary still using Cloudflare Workers AI.
 
@@ -117,15 +154,7 @@ def generate_cloudflare_image(topic, segment, path):
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         log("Cloudflare credentials missing; skip AI image generation")
         return False
-    prompt = (
-        "Photorealistic premium natural-history documentary still, vertical 9:16 composition, "
-        "clear main subject, rich authentic environmental details, natural cinematic lighting, "
-        "realistic textures and depth, professional wildlife or archaeology documentary photography. "
-        "Show exactly the subject described; one coherent photographic moment, not a collage. "
-        "No text, captions, logos, watermark, borders, cartoon, illustration, CGI or 3D render. "
-        f"Topic: {topic}. Narration for this shot: {segment}. "
-        "Choose the most visually representative scene and do not invent specific species, buildings or events."
-    )
+    prompt = build_image_prompt(topic, segment)
     payload = {"prompt": prompt}
     req = urllib.request.Request(
         CF_IMAGE_URL,
@@ -347,13 +376,13 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V6.8 AI-first semantic scene plan: {n} narration segments")
+    log(f"V6.9 AI-first semantic scene plan: {n} narration segments")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
         log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
-        ai_image=job/f"cloudflare_{i:02}.png"
+        ai_image=job/f"cloudflare_{i:02}.jpg"
         generated=generate_cloudflare_image(topic,segment,ai_image)
         found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
         if generated:
@@ -429,7 +458,7 @@ def make_video(topic,script,stamp):
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.8: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V6.9: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
