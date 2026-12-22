@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Douyin AI Auto Video V6.9
+# Douyin AI Auto Video V7.0
 # Python 3.11 + FFmpeg. Secrets are read from environment variables.
 import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
@@ -11,6 +11,7 @@ WORK = ROOT / "work"
 OUT.mkdir(exist_ok=True); WORK.mkdir(exist_ok=True)
 W, H, FPS = 1080, 1920, 25
 PIXABAY_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
+PEXELS_KEY = os.getenv("PEXELS_API_KEY", "").strip()
 DOUBAO_KEY = os.getenv("DOUBAO_API_KEY", "").strip()
 DOUBAO_MODEL = (os.getenv("DOUBAO_MODEL") or "doubao-seed-2-2-turbo-261215").strip()
 DOUBAO_URL = (os.getenv("DOUBAO_BASE_URL") or "https://ark.cn-beijing.volces.com/api/v3/chat/completions").strip()
@@ -36,7 +37,7 @@ FALLBACKS = {
  "宇宙深空探索":"抬头看到的星空，其实是一部穿越时间的纪录片。遥远星系发出的光，可能已经走了数百万年才抵达地球。望远镜越强大，我们看到的宇宙就越古老。星云是恒星诞生的摇篮，恒星燃烧数十亿年，最终又把元素散播到太空。构成我们身体的许多元素，也来自遥远恒星的演化。换句话说，我们并不是宇宙的旁观者，而是宇宙历史的一部分。下一次仰望夜空，你看到的也许不只是星星，而是自己的起源。",
  "远古文明遗迹":"一座古老遗迹，往往藏着比传说更复杂的答案。石墙、道路、神庙和墓葬，不只是建筑遗存，也是古人如何组织社会、利用资源和理解世界的证据。考古学家不会只凭一件器物就下结论，而是把地层、材料、文字和环境线索放在一起分析。新的测绘技术还能帮助研究者发现被植被覆盖的遗迹轮廓。但遗迹不会自动讲述完整故事，真正重要的是持续验证每一条线索。那些沉默的石头，仍在等待我们提出更好的问题。",
  "野生动物奇观":"野外动物的生存，远比我们想象的精妙。它们需要在有限的食物、水源和栖息地之间做出选择，也必须适应季节、气候和天敌的变化。迁徙、伪装、群体协作和特殊感官，都是漫长演化留下的答案。科学家通过长期观察和追踪，逐渐理解动物行为背后的原因。但生态系统并不是孤立的物种名单，一种动物的减少，可能影响整条食物链。保护野生动物，最终也是保护人类赖以生存的自然环境。"}
-def log(msg): print(f"[V6.9] {msg}", flush=True)
+def log(msg): print(f"[V7.0] {msg}", flush=True)
 def run(cmd):
     log("RUN " + " ".join(map(str,cmd)))
     subprocess.run(list(map(str,cmd)), check=True)
@@ -236,6 +237,104 @@ def tags_ok(tags, required):
     # Reject common synthetic/irrelevant asset labels before accepting metadata matches.
     if any((" "+bad+" ") in padded for bad in NEGATIVE): return False
     return all(any(term.lower() in compact for term in group) for group in required)
+
+def pixabay_video_search(query, required, used_assets):
+    if not PIXABAY_KEY or not query: return []
+    params={"key":PIXABAY_KEY,"q":query,"per_page":30,"safesearch":"true"}
+    try:
+        data=http_json("https://pixabay.com/api/videos/?"+urllib.parse.urlencode(params),timeout=25)
+        return [h for h in data.get("hits",[]) if str(h.get("id") or h.get("pageURL") or "") not in used_assets and tags_ok(h.get("tags",""),required)]
+    except Exception as e:
+        log(f"Pixabay video search error: {e}")
+        return []
+
+def pixabay_image_search(query, required, used_assets):
+    if not PIXABAY_KEY or not query: return []
+    params={"key":PIXABAY_KEY,"q":query,"per_page":30,"safesearch":"true","image_type":"photo"}
+    try:
+        data=http_json("https://pixabay.com/api/?"+urllib.parse.urlencode(params),timeout=25)
+        return [h for h in data.get("hits",[]) if str(h.get("id") or h.get("pageURL") or "") not in used_assets and tags_ok(h.get("tags",""),required)]
+    except Exception as e:
+        log(f"Pixabay image search error: {e}")
+        return []
+
+def pexels_video_search(query, used_assets):
+    if not PEXELS_KEY or not query: return []
+    params={"query":query,"per_page":15,"orientation":"portrait"}
+    try:
+        data=http_json("https://api.pexels.com/videos/search?"+urllib.parse.urlencode(params),
+                       headers={"Authorization":PEXELS_KEY,"User-Agent":UA},timeout=30)
+        hits=[]
+        for item in data.get("videos",[]):
+            asset_id=str(item.get("id",""))
+            if asset_id and asset_id not in used_assets:
+                files=item.get("video_files") or []
+                candidates=[v for v in files if v.get("link") and (v.get("file_type") or "").lower().startswith("video/")]
+                if candidates:
+                    candidates.sort(key=lambda v:(abs(int(v.get("width") or 0)-1080), -(int(v.get("height") or 0))))
+                    hits.append((item,candidates[0]))
+        return hits
+    except Exception as e:
+        log(f"Pexels video search error: {e}")
+        return []
+
+def nasa_video_search(query, used_assets):
+    if not query: return []
+    params={"q":query,"media_type":"video","page_size":12}
+    try:
+        data=http_json("https://images-api.nasa.gov/search?"+urllib.parse.urlencode(params),timeout=30)
+        hits=[]
+        for item in (data.get("collection") or {}).get("items",[]):
+            item_data=(item.get("data") or [{}])[0]
+            asset_id=str(item_data.get("nasa_id") or item_data.get("title") or "")
+            if not asset_id or asset_id in used_assets: continue
+            asset_url=(item.get("href") or "").strip()
+            if not asset_url: continue
+            urls=http_json(asset_url,timeout=30)
+            mp4=[u for u in urls if isinstance(u,str) and u.lower().split("?")[0].endswith(".mp4")] if isinstance(urls,list) else []
+            if mp4: hits.append((item_data,mp4[0],asset_id))
+        return hits
+    except Exception as e:
+        log(f"NASA video search error: {e}")
+        return []
+
+def render_stock_video(url, clip, duration, label):
+    suffix=Path(urllib.parse.urlparse(url).path).suffix or ".mp4"
+    raw=clip.with_name(clip.stem+"_source"+suffix)
+    if not download(url,raw): return False
+    try:
+        if probe(raw)<=0:
+            log(f"{label}: downloaded file is not a readable video")
+            return False
+        run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{duration:.3f}",
+             "-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1",
+             "-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
+        log(f"SCENE_SOURCE={label}")
+        return clip.exists() and probe(clip)>0
+    except Exception as e:
+        log(f"{label} render failed: {e}")
+        return False
+
+def commons_video_search(query, required, used_assets):
+    api="https://commons.wikimedia.org/w/api.php?"
+    params={"action":"query","generator":"search","gsrsearch":query+" filetype:video","gsrnamespace":6,
+            "gsrlimit":20,"prop":"imageinfo","iiprop":"url|extmetadata","format":"json"}
+    try:
+        data=http_json(api+urllib.parse.urlencode(params),headers={"User-Agent":UA},timeout=30)
+        pages=(data.get("query") or {}).get("pages",{})
+        for page in pages.values():
+            title=page.get("title","")
+            if title in used_assets or not tags_ok(title,required): continue
+            info=(page.get("imageinfo") or [{}])[0]
+            url=info.get("url","")
+            if urllib.parse.urlparse(url).path.lower().endswith((".webm",".ogv",".mp4")):
+                meta=info.get("extmetadata",{})
+                return {"url":url,"title":title,"license":meta.get("LicenseShortName",{}).get("value","see source"),
+                        "source":info.get("descriptionurl","")}
+    except Exception as e:
+        log(f"Commons video search error: {e}")
+    return None
+
 def pixabay_search(query, required, used_assets):
     if not PIXABAY_KEY: return []
     params={"key":PIXABAY_KEY,"q":query,"per_page":30,"safesearch":"true"}
@@ -376,76 +475,90 @@ def make_video(topic,script,stamp):
     log(f"Audio duration {duration:.2f}s")
     scenes=split_narration_scenes(script,SCENE_COUNT)
     n=len(scenes); seg=duration/n
-    log(f"V6.9 AI-first semantic scene plan: {n} narration segments")
+    log(f"V7.0 dynamic-stock-first scene plan: {n} narration segments; Pexels_key_present={bool(PEXELS_KEY)}")
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     for i,segment in enumerate(scenes):
         query,required=scene_visual_query(topic,segment)
-        log(f"Scene {i+1}/{n}: AI visual first | subject={query or topic} | narration={segment[:34]}")
+
+        log(f"Scene {i+1}/{n}: dynamic stock first | subject={query or topic} | narration={segment[:34]}")
         clip=job/f"scene_{i:02}.mp4"
-        ai_image=job/f"cloudflare_{i:02}.jpg"
-        generated=generate_cloudflare_image(topic,segment,ai_image,query)
-        found=[] if generated else (pixabay_search(query,required,used_assets) if query and required else [])
-        if generated:
-            digest=asset_digest(ai_image)
-            if digest in used_hashes:
-                log("Duplicate Cloudflare image bytes detected; retrying via stock fallback")
-                generated=False
-                found=pixabay_search(query,required,used_assets) if query and required else []
-            else:
-                used_hashes.add(digest)
-                make_image_clip(ai_image,clip,seg)
-                attribution.append(f"Cloudflare Workers AI image: {CF_IMAGE_MODEL}")
-        if found and not generated:
-            kind,h=found[0]
-            used_assets.add(str(h.get("id") or h.get("pageURL") or ""))
-            if kind=="videos":
-                url=(h.get("videos",{}).get("medium") or h.get("videos",{}).get("small") or {}).get("url")
-                raw=job/f"raw_{i:02}.mp4"
-                if url and download(url,raw):
-                    digest=asset_digest(raw)
-                    if digest in used_hashes:
-                        log("Duplicate video bytes detected; rejecting asset")
-                        found=[]
-                    else:
-                        used_hashes.add(digest)
-                        # Slight overscan removes thin letterbox bars embedded in stock footage.
-                        run(["ffmpeg","-y","-stream_loop","-1","-i",str(raw),"-t",f"{seg:.3f}","-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1","-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",str(clip)])
-                        attribution.append(f"Pixabay video: {h.get('pageURL','')}")
-                else: found=[]
-            if found and kind=="images":
-                url=h.get("largeImageURL") or h.get("webformatURL")
-                img=job/f"scene_{i:02}.jpg"
-                if url and download(url,img):
-                    digest=asset_digest(img)
-                    if digest in used_hashes:
-                        log("Duplicate image bytes detected; rejecting asset")
-                        found=[]
-                    else:
-                        used_hashes.add(digest)
-                        make_image_clip(img,clip,seg); attribution.append(f"Pixabay image: {h.get('pageURL','')}")
-                else: found=[]
-        if not found and not generated:
-            cm=commons_search(query,required) if query and required else None
-            if cm and cm.get("title") in used_assets: cm=None
-            if cm and cm.get("url"):
-                used_assets.add(cm["title"])
-                img=job/f"commons_{i:02}.jpg"
-                if download(cm["url"],img):
-                    digest=asset_digest(img)
-                    if digest in used_hashes:
-                        log("Duplicate Commons image bytes detected; rejecting asset")
-                        cm=None
-                    else:
-                        used_hashes.add(digest)
-                        make_image_clip(img,clip,seg)
-                        attribution.append(f"Wikimedia Commons: {cm['title']} | {cm['artist']} | {cm['license']} | {cm['source']}")
-                else: cm=None
-            if not cm:
-                # Never substitute unrelated footage. Use a clean designed topic card.
+        source_done=False
+        if query and required:
+            for h in pixabay_video_search(query,required,used_assets):
+                asset_id=str(h.get("id") or h.get("pageURL") or "")
+                files=h.get("videos") or {}
+                file_info=files.get("large") or files.get("medium") or files.get("small") or {}
+                url=file_info.get("url")
+                if url and render_stock_video(url,clip,seg,"Pixabay video"):
+                    used_assets.add(asset_id)
+                    attribution.append(f"Pixabay video: {h.get('pageURL','')}")
+                    source_done=True
+                    break
+        if not source_done and query and PEXELS_KEY:
+            for item,file_info in pexels_video_search(query,used_assets):
+                asset_id=str(item.get("id",""))
+                if render_stock_video(file_info["link"],clip,seg,"Pexels video"):
+                    used_assets.add(asset_id)
+                    attribution.append(f"Pexels video: {item.get('url','')} | creator={item.get('user',{}).get('name','unknown')}")
+                    source_done=True
+                    break
+        if not source_done and topic=="宇宙深空探索" and query:
+            for item,url,asset_id in nasa_video_search(query,used_assets):
+                if render_stock_video(url,clip,seg,"NASA video"):
+                    used_assets.add(asset_id)
+                    attribution.append(f"NASA video: {item.get('title','')} | {item.get('nasa_id','')} | https://images.nasa.gov/")
+                    source_done=True
+                    break
+        if not source_done and query and required:
+            cv=commons_video_search(query,required,used_assets)
+            if cv and cv.get("url") and render_stock_video(cv["url"],clip,seg,"Wikimedia Commons video"):
+                used_assets.add(cv["title"])
+                attribution.append(f"Wikimedia Commons video: {cv['title']} | {cv['license']} | {cv['source']}")
+                source_done=True
+        if not source_done:
+            ai_image=job/f"cloudflare_{i:02}.jpg"
+            generated=generate_cloudflare_image(topic,segment,ai_image,query)
+            if generated:
+                digest=asset_digest(ai_image)
+                if digest not in used_hashes:
+                    used_hashes.add(digest)
+                    make_image_clip(ai_image,clip,seg)
+                    attribution.append(f"Cloudflare Workers AI image: {CF_IMAGE_MODEL}")
+                    log("SCENE_SOURCE=Cloudflare AI still")
+                    source_done=True
+            if not source_done and query and required:
+                for h in pixabay_image_search(query,required,used_assets):
+                    img_url=h.get("largeImageURL") or h.get("webformatURL")
+                    img=job/f"scene_{i:02}.jpg"
+                    if img_url and download(img_url,img):
+                        digest=asset_digest(img)
+                        if digest not in used_hashes:
+                            used_hashes.add(digest)
+                            used_assets.add(str(h.get("id","")))
+                            make_image_clip(img,clip,seg)
+                            attribution.append(f"Pixabay image: {h.get('pageURL','')}")
+                            log("SCENE_SOURCE=Pixabay still")
+                            source_done=True
+                            break
+            if not source_done:
+                cm=commons_search(query,required) if query and required else None
+                if cm and cm.get("title") not in used_assets and cm.get("url"):
+                    img=job/f"commons_{i:02}.jpg"
+                    if download(cm["url"],img):
+                        digest=asset_digest(img)
+                        if digest not in used_hashes:
+                            used_hashes.add(digest)
+                            used_assets.add(cm["title"])
+                            make_image_clip(img,clip,seg)
+                            attribution.append(f"Wikimedia Commons image: {cm['title']} | {cm['artist']} | {cm['license']} | {cm['source']}")
+                            log("SCENE_SOURCE=Wikimedia Commons still")
+                            source_done=True
+            if not source_done:
                 card=job/f"card_{i:02}.png"
                 make_card(topic,query,card)
                 make_image_clip(card,clip,seg)
                 attribution.append(f"Generated text card for scene: {query}")
+                log("SCENE_SOURCE=topic card")
         if not clip.exists(): raise RuntimeError(f"Scene {i+1} failed to render")
         clips.append(clip)
     concat=job/"concat.txt"
@@ -453,12 +566,12 @@ def make_video(topic,script,stamp):
     silent=job/"silent.mp4"
     run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-an",str(silent)])
     srt=job/"subtitles.ass"; split_subtitles(script,duration,srt)
-    out=OUT/f"douyin_v6_{stamp}.mp4"
+    out=OUT/f"douyin_v7_{stamp}.mp4"
     # Audio is the master clock. -shortest prevents silent tails; -t matches narration.
     vf=f"ass={srt.as_posix()}"
     run(["ffmpeg","-y","-i",str(silent),"-i",str(audio),"-vf",vf,"-map","0:v:0","-map","1:a:0","-t",f"{duration:.3f}","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","160k","-af","apad","-shortest","-movflags","+faststart",str(out)])
     final=probe(out)
-    log(f"VIDEO_READY_V6.9: {out} duration={final:.2f}s audio_master={duration:.2f}s")
+    log(f"VIDEO_READY_V7.0: {out} duration={final:.2f}s audio_master={duration:.2f}s")
     (job/"asset_attributions.txt").write_text("\n".join(attribution),encoding="utf-8")
     return out
 def make_card(topic,query,path):
