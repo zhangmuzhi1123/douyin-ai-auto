@@ -1,4 +1,4 @@
-"""凡尘仙骨 B 试播。python anime_v11.py 1 [--offline]"""
+"""凡尘仙骨 V11.1 B 试播。python anime_v11.py 1 [--offline]"""
 import argparse
 import base64
 import json
@@ -60,10 +60,102 @@ STORIES = [
 旁|禁地深处，千百个林辰睁开了眼。|endless rows of identical blue robed Lin clones opening glowing eyes"""]
 TITLES = ['雨夜重生', '第二条命', '影子的脚印']
 CAST = {'林':'Yunxi', '兄':'Yunyang', '旁':'Xiaoxiao', '替':'Yunjian'}
-STYLE = ('Vertical 9:16 Chinese xianxia ink manhua, teal night rain, amber lantern, '
-         'center composition, same ancient mountain temple. Lin wears indigo robes, '
-         'black high ponytail tied with a red ribbon. Shen wears white robes, silver crown, '
-         'black gloves. Only show subjects named in this shot. No text or watermark. ')
+VERSION = '11.1'
+STYLE = ('Chinese xianxia ink manhua, vertical panel, teal shadows, amber rim light, '
+         'rainy night, sharp brushwork, central subject, clean unlettered illustration.')
+PORTRAITS = {
+    'lin': ('Single teenage male swordsman, angular boyish face, straight thick eyebrows, '
+            'dark eyes, black high ponytail with crimson tie, dark indigo martial tunic, '
+            'alert gaze right, chest up, head centered, temple gate in soft focus. ', 17161),
+    'shen': ('Single young adult male swordsman, clean shaven, sharp masculine jawline, '
+             'narrow eyes, black topknot under small silver crown, white robes with black trim, '
+             'cold gaze left, chest up, head centered, dark doorway behind him. ', 28272)
+}
+# One subject per insert. Only actual portrait shots include the actor description.
+PANELS = [
+    ['A black gauntlet snatching one radiant ivory spirit bone above a cliff, forked lightning',
+     'First person view of trembling open hands, indigo sleeves, rain striking palms',
+     'Extreme closeup of one left palm, distinct crescent scar across its center',
+     'Huge ancient bronze temple bell swinging on a wooden beam, clapper visible, empty belfry',
+     'lin', 'A radiant ivory bone clenched in a black glove, red flashback, blurred abyss',
+     'Ground level, wet black boots stopping on a wooden porch, puddle splashing',
+     'shen', 'lin', 'Black gloved hand concealed behind a white sleeve beside an empty sword belt',
+     'Macro of ONE spherical water droplet hovering in midair with an upside down lantern reflection',
+     'Polished sword blade half drawn from a scabbard surrounded by suspended droplets',
+     'Open palm supporting a small translucent jade seal glowing crimson, red light spills onto fingers',
+     'Extreme macro of jade seal surface engraved with exactly two glowing crimson spiral sigils side by side',
+     'Distant faceless silhouette in white robes outside a doorway, black hair under silver crown, two glowing red eyes'],
+    ['Steel sword thrusting through a wooden door, flying splinters', 'lin','shen',
+     'Closeup of a dark palm-shaped bruise at a white robe collar, cropped below chin',
+     'lin','Two black jade tokens lying side by side in a black glove',
+     'Closeup of engraved back of a black jade token between gloved fingers',
+     'Dark jade token held just above a candle flame',
+     'Macro of a tiny dark ponytailed silhouette inside a bright candle flame',
+     'shen','Black jade token shattering into two halves on stone',
+     'A distorted shadow falling against translucent paper windows',
+     'Wet porch seen through a suddenly opened door',
+     'Back view only, kneeling figure with black ponytail and red tie in rain soaked indigo robes',
+     'lin'],
+    ['Crimson thread pulled taut between two identical indigo sleeves, sparks',
+     'Two identical indigo sleeves pointing toward a white robe, hands only',
+     'shen','A single luminous red jade seal on wet stone table','lin',
+     'Indigo sleeve and fingers clutching a worn cloth pouch',
+     'A small jade seal beside half a torn sword scroll','lin',
+     'Steel sword sliding free of scabbard beside indigo sleeve','shen',
+     'Transparent white robe pierced by streaks of rain, silver crown, silhouette only',
+     'Black shadow with deep rippling footprints in a puddle beneath floating boots',
+     'Broken wooden prayer beads scattering across wet stone by a sword tip',
+     'Back view only, indigo robe and black ponytail with red tie facing an empty shrine',
+     'Vast dark cavern filled with hundreds of identical indigo silhouettes, rows of glowing eyes']
+]
+
+def panel(ep, i):
+    key = PANELS[ep-1][i]
+    if key in PORTRAITS:
+        subject, seed = PORTRAITS[key]
+        version = int(os.getenv('CAST_VERSION') or '1')
+        if version not in (1,2,3):
+            raise ValueError('Unknown cast version')
+        return key, subject+STYLE, seed+1000*(version-1)
+    return 'insert', key+'. Tight framing, faces outside the frame. '+STYLE, 31000+ep*100+i
+
+def trim_voice(source, target):
+    """Trim only outside speech, retaining breaths and internal dramatic pauses."""
+    import array
+    import sys
+    import wave
+    rate = 24000
+    raw = subprocess.check_output(['ffmpeg','-v','error','-i',source,'-ar',str(rate),
+                                   '-ac','1','-f','s16le','-'],timeout=60)
+    samples = array.array('h',raw)
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    step = rate//100
+    # 10 ms windows, peak near -50 dBFS. Leave 80 ms head and 120 ms tail.
+    active = [p for p in range(0,len(samples),step)
+              if max(map(abs,samples[p:p+step])) >= 104]
+    if not active:
+        raise ValueError('No audible speech in '+source)
+    start = max(0,active[0]-8*step)
+    end = min(len(samples),active[-1]+13*step)
+    with wave.open(target,'wb') as out:
+        out.setparams((1,2,rate,0,'NONE','NONE'))
+        out.writeframes(raw[2*start:2*end])
+    return (end-start)/rate
+
+def still(i,prompt,seed,key,cache):
+    dest = Path(f'{i}.png')
+    if key == 'insert':
+        picture(prompt,dest,seed)
+        return
+    from PIL import Image
+    asset = cache / f'{key}-{seed}.png'
+    if not asset.exists():
+        picture(prompt,asset,seed)
+    with Image.open(asset) as im:
+        im.verify()
+    dest.write_bytes(asset.read_bytes())
+
 ARK = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks'
 
 def request(url, token, data=None):
@@ -128,11 +220,11 @@ def probe(path):
     return float(subprocess.check_output(['ffprobe','-v','error','-show_entries',
         'format=duration','-of','csv=p=0',path]))
 
-def picture(prompt, path):
+def picture(prompt, path, seed):
     from PIL import Image
     account = os.environ['CLOUDFLARE_ACCOUNT_ID']
     raw = request(f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell',
-                  os.environ['CLOUDFLARE_API_TOKEN'],dict(prompt=prompt))
+                  os.environ['CLOUDFLARE_API_TOKEN'],dict(prompt=prompt,seed=seed))
     if raw.lstrip().startswith(b'{'):
         raw = base64.b64decode(json.loads(raw)['result']['image'].split(',')[-1])
     Path(path).write_bytes(raw)
@@ -144,11 +236,18 @@ def stamp(frame):
     return f'00:{seconds//60:02}:{seconds%60:02},{ms:03}'
 
 def main(ep,offline):
+    cache = Path('.cast-v111').resolve()
+    if not offline:
+        cache.mkdir(exist_ok=True)
     folder = Path('offline' if offline else 'output') / f'v11-ep{ep}'
     folder.mkdir(parents=True,exist_ok=True)
     os.chdir(folder)
     shots = [s.split('|') for s in STORIES[ep-1].splitlines()]
-    assert len(shots)==15
+    assert len(shots)==len(PANELS[ep-1])==15
+    plan = [panel(ep,i) for i in range(len(shots))]
+    print(f'V{VERSION} episode {ep}',flush=True)
+    Path('panels.json').write_text(json.dumps(plan,indent=2))
+    durations = []
     w,h = (180,320) if offline else (1080,1920)
     Path('story.txt').write_text(TITLES[ep-1]+'\n'+STORIES[ep-1])
     # Complete still images and voices before any paid request.
@@ -158,7 +257,8 @@ def main(ep,offline):
             ff('-f','lavfi','-i',f'testsrc2=size={w}x{h}','-frames:v','1',f'{i}.png')
             ff('-f','lavfi','-i',f'sine=frequency={300+i*20}:duration=0.6',f'{i}.mp3')
         else:
-            picture(STYLE+scene,f'{i}.png')
+            key,prompt,seed = plan[i]
+            still(i,prompt,seed,key,cache)
             for attempt in range(2):
                 try:
                     run('edge-tts','--voice','zh-CN-'+CAST[who]+'Neural','--text',line,
@@ -168,17 +268,19 @@ def main(ep,offline):
                 except (subprocess.SubprocessError,ValueError):
                     if attempt: raise
                     time.sleep(3)
+        durations.append(trim_voice(f'{i}.mp3',f'{i}.wav'))
     movie = None
     if not offline:
         try:
-            movie = action(ep,STYLE+shots[0][2])
+            movie = action(ep,shots[0][2]+". "+STYLE)
         except Exception as error:
             print('::warning::Action unavailable, using still. Check reservation and billing before recovery.',
                   type(error).__name__,getattr(error,'code',''))
     pos = 0
     subtitles,files = [],[]
     for i,(_,line,_) in enumerate(shots):
-        frames = math.ceil((probe(f'{i}.mp3')+0.28)*25)
+        gap = 0.42 if i==len(shots)-1 else (0.24 if i==len(shots)-2 else 0.12)
+        frames = math.ceil((durations[i]+gap)*25)
         if i==0 and movie:
             frames = max(125,frames)
         duration = str(frames/25)
@@ -190,8 +292,10 @@ def main(ep,offline):
             source = f'{i}.png'
             z = ['1+0.14*on/'+str(frames),'1.14-0.14*on/'+str(frames),'1.12'][i%3]
             x = '(iw-iw/zoom)*'+('on/'+str(frames) if i%3==2 else '0.5')
+            if plan[i][0] in PORTRAITS and any(x[0]==plan[i][0] for x in plan[:i]):
+                z = '0.20+('+z+')'
             vf = scale+f",zoompan=z='{z}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={w}x{h}:fps=25"
-        ff('-i',source,'-i',f'{i}.mp3','-map','0:v','-map','1:a','-vf',vf,
+        ff('-i',source,'-i',f'{i}.wav','-map','0:v','-map','1:a','-vf',vf,
            '-af','aresample=48000,apad','-ac','1','-t',duration,'-pix_fmt','yuv420p',
            '-c:v','libx264','-preset','veryfast','-c:a','pcm_s16le',f'{i}.mkv')
         files.append(f"file '{i}.mkv'")
@@ -204,7 +308,8 @@ def main(ep,offline):
        '-c:v','libx264','-preset','veryfast','-crf','19','-c:a','aac','-movflags','+faststart','check.mp4')
     if abs(probe('check.mp4')-pos/25)>0.15:
         raise ValueError('Timeline mismatch')
-    Path('result.json').write_text(json.dumps(dict(episode=ep,seconds=pos/25,
+    print(f'V{VERSION} {pos/25:.2f}s, {len(files)} shots, paid intro used: {bool(movie)}')
+    Path('result.json').write_text(json.dumps(dict(version=VERSION,episode=ep,seconds=pos/25,
         offline=offline,video_intro=bool(movie),shots=len(files))))
     Path('check.mp4').replace(f'EP{ep}.mp4')
 
