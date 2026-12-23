@@ -4,6 +4,7 @@
 import os, re, json, time, random, hashlib, base64, subprocess, urllib.parse, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
+import free_models
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
@@ -22,6 +23,9 @@ CF_IMAGE_URL = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/a
 VOICE = os.getenv("TTS_VOICE", "zh-CN-YunxiNeural")
 VIDEO_SECONDS = int(os.getenv("VIDEO_SECONDS", "45"))
 SCENE_COUNT = int(os.getenv("SCENE_COUNT", "7"))
+# Scenes per video generated with Zhipu CogVideoX-Flash (free) before
+# falling back to stock footage. 0 = off (default, quota-safe).
+AI_VIDEO_SCENES = int(os.getenv("AI_VIDEO_SCENES", "0"))
 UA = "DouyinAIAuto/6.0 (educational video generator)"
 
 # Curated subject dictionaries prevent vague/unsafe fallback searches.
@@ -68,49 +72,32 @@ def clean_script(s):
     return s
 def make_story(topic):
     fallback=FALLBACKS[topic]
-    if not DOUBAO_KEY:
-        log("DOUBAO_API_KEY missing; use curated fallback narration")
-        return fallback
     # Plain text avoids JSON truncation and quoting failures in narration.
     prompt=("你是中文科普纪录片编剧。只输出一段约160至200个汉字的中文口播旁白。"
             "不要JSON、标题、Markdown、创作步骤或解释。开头有吸引力，中间讲清楚知识点，结尾留一个思考。"
             "围绕主题中真实存在、可拍摄的具体主体展开，内容准确，不编造研究结论、年份、数字或奇闻。主题："+topic)
-    payload={"model":DOUBAO_MODEL,"messages":[
+    messages=[
         {"role":"system","content":"你擅长严谨、易懂、有画面感的中文纪录片旁白。"},
-        {"role":"user","content":prompt}],
-        "temperature":0.65,"max_tokens":5000}
-    for attempt in range(2):
-        started=time.time()
-        try:
-            log(f"Doubao request {attempt+1}/2 model={DOUBAO_MODEL} max_tokens=5000")
-            data=post_json(DOUBAO_URL,payload,{"Content-Type":"application/json","Authorization":"Bearer "+DOUBAO_KEY},timeout=85)
-            choice=data["choices"][0]
-            message=choice.get("message") or {}
-            content=message.get("content") or ""
-            log(f"Doubao response diagnostics: finish_reason={choice.get('finish_reason')} message_keys={list(message.keys())} content_type={type(content).__name__} usage={data.get('usage',{})}")
-            if isinstance(content,list):
-                content="".join(str(v.get("text","")) for v in content if isinstance(v,dict))
-            if not isinstance(content,str): raise ValueError("unexpected narration content type")
-            content=content.strip()
-            if content.startswith("```"):
-                content=re.sub(r"^```[^\n]*\n?|\n?```$","",content).strip()
-            # Tolerate legacy JSON responses, but never use reasoning_content as narration.
-            if content.startswith("{"):
-                obj=json.loads(content)
-                content=obj.get("script","")
-            script=clean_script(content)
-            if len(script)<100 or not re.search(r"[\u4e00-\u9fff]",script):
-                log(f"Doubao unusable text: extracted_chars={len(script)}; reasoning_content_present={bool(message.get('reasoning_content'))}")
-                raise ValueError("model narration missing or too short; finish_reason="+str(choice.get("finish_reason")))
-            log(f"Doubao success in {time.time()-started:.1f}s; chars={len(script)}; finish_reason={choice.get('finish_reason')}")
+        {"role":"user","content":prompt}]
+    # Free providers first (Zhipu -> OpenRouter -> Groq -> Cloudflare),
+    # Doubao last; providers without a key are skipped automatically.
+    # Order is configurable via TEXT_PROVIDER_ORDER. See FREE_MODELS.md.
+    available=free_models.available_text_providers()
+    log(f"Text providers available: {available or 'none'}")
+    for provider, content in free_models.chat_candidates(messages, temperature=0.65):
+        content=content.strip()
+        if content.startswith("```"):
+            content=re.sub(r"^```[^\n]*\n?|\n?```$","",content).strip()
+        # Tolerate legacy JSON responses, but never use reasoning_content.
+        if content.startswith("{"):
+            try: content=json.loads(content).get("script","")
+            except Exception: pass
+        script=clean_script(content)
+        if len(script)>=100 and re.search(r"[\u4e00-\u9fff]",script):
+            log(f"Narration from {provider}: chars={len(script)}")
             return script
-        except urllib.error.HTTPError as e:
-            body=e.read().decode("utf-8","ignore")[:350]
-            log(f"Doubao HTTP {e.code}: {body}")
-            if e.code in (400,401,403,404): break
-        except Exception as e: log(f"Doubao {type(e).__name__}: {e}; elapsed={time.time()-started:.1f}s")
-        if attempt==0: time.sleep(3)
-    log("Doubao unavailable; using curated fallback narration")
+        log(f"{provider} narration unusable (chars={len(script)}); trying next provider")
+    log("All text providers unavailable; using curated fallback narration")
     return fallback
 def build_image_prompt(topic, segment, scene_query=None):
     # Hard visual category constraints reduce cross-topic hallucinations.
@@ -146,16 +133,29 @@ def build_image_prompt(topic, segment, scene_query=None):
     )
 
 
-def generate_cloudflare_image(topic, segment, path, scene_query=None):
-    """Generate a documentary still using Cloudflare Workers AI.
+def generate_ai_image(topic, segment, path, scene_query=None):
+    """Generate a documentary still: Zhipu CogView-3-Flash (free) first,
+    Cloudflare Workers AI second. Returns a provider label or None.
 
     Workers AI image models may return either raw image bytes or JSON with
     result.image containing a base64-encoded JPEG/PNG. Handle both formats.
     """
+    prompt = build_image_prompt(topic, segment, scene_query)
+    raw = free_models.zhipu_image(prompt)
+    if raw:
+        from PIL import Image
+        import io
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                im.verify()
+            Path(path).write_bytes(raw)
+            log(f"Zhipu CogView image saved: bytes={len(raw)}")
+            return "Zhipu CogView-3-Flash"
+        except Exception as e:
+            log(f"Zhipu image invalid ({e}); falling back to Cloudflare")
     if not CF_ACCOUNT_ID or not CF_API_TOKEN:
         log("Cloudflare credentials missing; skip AI image generation")
-        return False
-    prompt = build_image_prompt(topic, segment, scene_query)
+        return None
     payload = {"prompt": prompt}
     req = urllib.request.Request(
         CF_IMAGE_URL,
@@ -217,7 +217,7 @@ def generate_cloudflare_image(topic, segment, path, scene_query=None):
 
             Path(path).write_bytes(image_bytes)
             log(f"Cloudflare image saved: format={image_format}, bytes={len(image_bytes)}")
-            return True
+            return f"Cloudflare Workers AI {CF_IMAGE_MODEL}"
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")[:500]
             log(f"Cloudflare Workers AI HTTP {e.code}: {body}")
@@ -227,8 +227,11 @@ def generate_cloudflare_image(topic, segment, path, scene_query=None):
             log(f"Cloudflare Workers AI {type(e).__name__}: {e}")
         if attempt == 0:
             time.sleep(4)
-    log("Cloudflare Workers AI unavailable; falling back to Pixabay/Commons")
-    return False
+    log("AI image providers unavailable; falling back to Pixabay/Commons")
+    return None
+
+# Backwards-compatible alias
+generate_cloudflare_image = generate_ai_image
 
 def tags_ok(tags, required):
     raw=str(tags).lower().replace("_"," ").replace("-"," ")
@@ -366,6 +369,9 @@ def render_stock_video(url, clip, duration, label):
     suffix=Path(urllib.parse.urlparse(url).path).suffix or ".mp4"
     raw=clip.with_name(clip.stem+"_source"+suffix)
     if not download(url,raw): return False
+    return render_local_video(raw, clip, duration, label)
+
+def render_local_video(raw, clip, duration, label):
     try:
         if probe(raw)<=0:
             log(f"{label}: downloaded file is not a readable video")
@@ -611,6 +617,19 @@ def make_video(topic,script,stamp):
         log(f"Scene {i+1}/{n}: subject={query or topic}; query_variants={queries}; narration={segment[:42]}")
         clip=job/f"scene_{i:02}.mp4"; source_done=False
 
+        # Optional free AI video scenes (Zhipu CogVideoX-Flash), capped by
+        # AI_VIDEO_SCENES; any failure falls through to stock footage.
+        if i < AI_VIDEO_SCENES and free_models.zhipu_available():
+            ai_raw=job/f"ai_video_{i:02}.mp4"
+            motion_prompt=(build_image_prompt(topic,segment,query)
+                           +" Slow cinematic camera movement, natural motion, "
+                             "photorealistic documentary footage.")
+            if free_models.zhipu_video(motion_prompt, ai_raw) and \
+                    render_local_video(ai_raw, clip, seg, "Zhipu CogVideoX-Flash"):
+                attribution.append("Zhipu CogVideoX-Flash AI video")
+                counts["dynamic"]+=1; source_done=True
+                clips.append(clip); continue
+
         # Search every available dynamic-video source with focused query variants
         # before spending image-generation quota or accepting a still image.
         for q in queries:
@@ -657,14 +676,14 @@ def make_video(topic,script,stamp):
         if source_done:
             counts["dynamic"]+=1
         else:
-            ai_image=job/f"cloudflare_{i:02}.jpg"
-            generated=generate_cloudflare_image(topic,segment,ai_image,query)
+            ai_image=job/f"ai_image_{i:02}.jpg"
+            generated=generate_ai_image(topic,segment,ai_image,query)
             if generated:
                 digest=asset_digest(ai_image)
                 if digest not in used_hashes:
                     used_hashes.add(digest); make_image_clip(ai_image,clip,seg)
-                    attribution.append(f"Cloudflare Workers AI image: {CF_IMAGE_MODEL}")
-                    log("SCENE_SOURCE=Cloudflare AI still"); counts["ai_still"]+=1; source_done=True
+                    attribution.append(f"AI image: {generated}")
+                    log(f"SCENE_SOURCE=AI still ({generated})"); counts["ai_still"]+=1; source_done=True
             if not source_done and required:
                 for q in queries:
                     if source_done: break
