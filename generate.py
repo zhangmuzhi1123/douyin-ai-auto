@@ -574,14 +574,19 @@ QUERY_ALIASES = {
     "Saturn planet in space":["Saturn rings telescope","Saturn planet orbit"]
 }
 
-def scene_query_variants(query, segment, topic=None, scene_index=0):
-    """Build 3–5 distinct English queries; never return an empty search plan."""
+def scene_query_variants(query, segment, topic=None, scene_index=0, matched_rule=False):
+    """Build 3–5 distinct English queries; never return an empty search plan.
+
+    When the segment matched a specific subject rule, topic-level fallbacks
+    are NOT mixed in: they rotate by scene index and previously pulled e.g.
+    bird footage into a whale narration (audio/visual mismatch).
+    """
     variants=[]
     if query and re.search(r"[A-Za-z]", query):
         variants.append(query)
     for alt in QUERY_ALIASES.get(query or "", []):
         if alt not in variants: variants.append(alt)
-    if topic in TOPIC_QUERY_FALLBACKS:
+    if not matched_rule and topic in TOPIC_QUERY_FALLBACKS:
         pool=TOPIC_QUERY_FALLBACKS[topic]
         start=scene_index % len(pool)
         for offset in range(len(pool)):
@@ -591,13 +596,24 @@ def scene_query_variants(query, segment, topic=None, scene_index=0):
     return variants[:5]
 
 def scene_visual_query(topic, segment, scene_index=0):
+    """Pick the subject the segment is mostly about, not the first rule hit.
+
+    Scoring by total term occurrences prevents a passing mention (e.g.
+    海鸟 in a whale segment) from hijacking the scene's footage.
+    Returns (query, required_tags, matched_rule).
+    """
+    best=None
     for terms,query,required in SCENE_RULES:
-        if any(term in segment for term in terms):
-            return query,required
+        score=sum(segment.count(term) for term in terms)
+        if score and (best is None or score>best[0]):
+            best=(score,query,required)
+    if best:
+        return best[1],best[2],True
     pool=TOPIC_QUERY_FALLBACKS.get(topic, [])
     if pool:
-        return pool[scene_index % len(pool)]
-    return "documentary nature video", [["nature"]]
+        query,required=pool[scene_index % len(pool)]
+        return query,required,False
+    return "documentary nature video", [["nature"]], False
 
 def make_video(topic,script,stamp):
     job=WORK/f"job_{stamp}"; job.mkdir(parents=True,exist_ok=True)
@@ -612,8 +628,8 @@ def make_video(topic,script,stamp):
     clips=[]; attribution=[]; used_assets=set(); used_hashes=set()
     counts={"dynamic":0,"ai_still":0,"stock_still":0,"card":0}
     for i,segment in enumerate(scenes):
-        query,required=scene_visual_query(topic,segment,i)
-        queries=scene_query_variants(query,segment,topic,i)
+        query,required,matched_rule=scene_visual_query(topic,segment,i)
+        queries=scene_query_variants(query,segment,topic,i,matched_rule)
         log(f"Scene {i+1}/{n}: subject={query or topic}; query_variants={queries}; narration={segment[:42]}")
         clip=job/f"scene_{i:02}.mp4"; source_done=False
 

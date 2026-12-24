@@ -99,11 +99,13 @@ class ProviderError(Exception):
 
 
 def _call_with_retry(provider, fn):
-    """Run fn(); retry once on 5xx/network errors, never on 4xx.
+    """Run fn(); retry on 5xx/network errors and transient 429s.
 
-    429 marks the provider exhausted for this run (free quota protection).
+    Free tiers (esp. Zhipu) return 429 under load even with quota left,
+    so 429 gets two backoff retries before the provider is marked
+    exhausted for this run (free quota protection).
     """
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             return fn()
         except urllib.error.HTTPError as e:
@@ -113,18 +115,23 @@ def _call_with_retry(provider, fn):
             except Exception:
                 pass
             if e.code == 429:
+                if attempt < 2:
+                    wait = 20 * (attempt + 1)
+                    log(f"{provider} HTTP 429 (attempt {attempt + 1}/3), retry in {wait}s: {body}")
+                    time.sleep(wait)
+                    continue
                 _exhausted.add(provider)
                 raise ProviderError(provider, f"HTTP 429 rate/quota limit: {body}", 429)
             if e.code in (400, 401, 403, 404):
                 raise ProviderError(provider, f"HTTP {e.code}: {body}", e.code)
-            log(f"{provider} HTTP {e.code} (attempt {attempt + 1}/2): {body}")
-            if attempt == 1:
+            log(f"{provider} HTTP {e.code} (attempt {attempt + 1}/3): {body}")
+            if attempt == 2:
                 raise ProviderError(provider, f"HTTP {e.code}: {body}", e.code)
         except ProviderError:
             raise
         except Exception as e:  # network, timeout, bad JSON, ...
-            log(f"{provider} {type(e).__name__}: {e} (attempt {attempt + 1}/2)")
-            if attempt == 1:
+            log(f"{provider} {type(e).__name__}: {e} (attempt {attempt + 1}/3)")
+            if attempt == 2:
                 raise ProviderError(provider, f"{type(e).__name__}: {e}")
         time.sleep(3)
 
@@ -182,7 +189,7 @@ def _text_providers():
                 f"https://api.cloudflare.com/client/v4/accounts/{cf_account}"
                 "/ai/v1/chat/completions"
             ),
-            "model": _env("CF_TEXT_MODEL", "@cf/meta/llama-3.1-8b-instruct"),
+            "model": _env("CF_TEXT_MODEL", "@cf/meta/llama-3.1-8b-instruct-fast"),
             "max_tokens": _env_int("CF_TEXT_MAX_TOKENS", 1024),
             "cap": _env_int("CF_TEXT_LIMIT", 50),
             "temperature_max": 2.0,

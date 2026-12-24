@@ -113,7 +113,8 @@ class FreeModelsTest(unittest.TestCase):
                 provider2, _ = free_models.chat(MESSAGES)
         self.assertEqual(provider, "openrouter")
         self.assertEqual(provider2, "openrouter")
-        self.assertEqual(sum("bigmodel" in u for u in urls), 1)
+        # 429 now gets two backoff retries before falling through.
+        self.assertEqual(sum("bigmodel" in u for u in urls), 3)
 
     def test_per_run_cap(self):
         calls = []
