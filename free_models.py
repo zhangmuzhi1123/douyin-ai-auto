@@ -147,6 +147,17 @@ def _text_providers():
     """
     cf_account = _env("CLOUDFLARE_ACCOUNT_ID")
     return {
+        "bailian": {
+            "key": _env("DASHSCOPE_API_KEY"),
+            "url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+            # Alibaba Bailian free quota: 1M tokens per model, free-tier-only
+            # stop prevents billing. DeepSeek flash for routine copy.
+            "model": _env("BAILIAN_TEXT_MODEL", "deepseek-v4.1-flash"),
+            "max_tokens": _env_int("BAILIAN_MAX_TOKENS", 2048),
+            "cap": _env_int("BAILIAN_LIMIT", 100),
+            "temperature_max": 2.0,
+            "extra": {},
+        },
         "zhipu": {
             "key": _env("ZHIPU_API_KEY"),
             "url": _env("ZHIPU_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
@@ -213,7 +224,7 @@ def _text_providers():
 
 
 def text_provider_order():
-    raw = _env("TEXT_PROVIDER_ORDER", "zhipu,openrouter,groq,cloudflare,doubao")
+    raw = _env("TEXT_PROVIDER_ORDER", "bailian,zhipu,openrouter,groq,cloudflare,doubao")
     return [name.strip() for name in raw.split(",") if name.strip()]
 
 
