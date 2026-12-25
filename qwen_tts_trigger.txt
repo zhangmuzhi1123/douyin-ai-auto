@@ -1,0 +1,2 @@
+One authorized Qwen Audio 3.1 TTS audition.
+Request: initial automated test, 2026-12-25.
