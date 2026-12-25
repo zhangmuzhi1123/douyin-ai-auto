@@ -1,0 +1,48 @@
+name: Qwen Audio 3.1 TTS - 10s audition
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace_id:
+        description: "Optional Bailian workspace ID (leave blank for standard China region)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modian-qwen-audio-tts-audition
+  cancel-in-progress: false
+
+jobs:
+  qwen-audio-tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+      DASHSCOPE_WORKSPACE_ID: ${{ inputs.workspace_id || secrets.DASHSCOPE_WORKSPACE_ID || secrets.WORKSPACE_ID || vars.DASHSCOPE_WORKSPACE_ID || vars.WORKSPACE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate one short audition
+        run: python test_qwen_audio_tts.py
+      - name: Verify and convert the generated audio
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          ffprobe -v error -show_entries format=duration,size -of compact qwen_tts_test_output/modian_qwen_tts_audition.wav
+          ffmpeg -v error -y -i qwen_tts_test_output/modian_qwen_tts_audition.wav -c:a libmp3lame -q:a 2 qwen_tts_test_output/modian_qwen_tts_audition.mp3
+      - name: Save audio for listening
+        uses: actions/upload-artifact@v4
+        with:
+          name: modian-qwen-audio-tts-audition
+          path: qwen_tts_test_output/
+          retention-days: 7
+          if-no-files-found: error
